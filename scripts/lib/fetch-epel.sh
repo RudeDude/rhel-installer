@@ -8,17 +8,8 @@ cd "$ROOT"
 LIB="$ROOT/scripts/lib"
 # shellcheck source=scripts/lib/common.sh
 source "$LIB/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 PKG_FILE="${1:-$ROOT/packages/epel-extra.txt}"
 EPEL_DIR="$REPO_DIR/EPEL"
 
@@ -47,24 +38,27 @@ if ! docker exec -u 0 "$CONTAINER_NAME" rpm -q epel-release >/dev/null 2>&1; the
 fi
 
 pkg_args="${PKGS[*]}"
-echo "==> dnf download --resolve --alldeps -> /repo/EPEL/Packages"
-docker exec -u 0 "$CONTAINER_NAME" bash -lc "
+echo "==> Resolve EPEL deps; download only what the offline trees lack -> /repo/EPEL/Packages"
+# stage_closure (lib/common.sh) runs inside the container.
+docker exec -u 0 -e "PKG_ARGS=${pkg_args}" "$CONTAINER_NAME" bash -lc "$(declare -f stage_closure)"'
   set -euo pipefail
-  mkdir -p /repo/EPEL/Packages
-  cd /repo/EPEL/Packages
-  dnf -y download --resolve --alldeps --setopt=reposdir=/etc/yum.repos.d $pkg_args
-  find /repo/EPEL -name '*.rpm' -type f ! -path '/repo/EPEL/Packages/*' \
-    -exec mv -n {} /repo/EPEL/Packages/ \\; 2>/dev/null || true
-  pruned=0
-  for rpm in /repo/EPEL/Packages/*.rpm; do
-    [[ -f \"\$rpm\" ]] || continue
-    base=\$(basename \"\$rpm\")
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder -name \"\$base\" 2>/dev/null | grep -q .; then
-      rm -f \"\$rpm\"; pruned=\$((pruned+1))
-    fi
-  done
-  echo \"  pruned \$pruned RHEL-duplicate RPMs\"
+  trap "rm -rf /repo/EPEL/Packages.staging" EXIT
+  # keep: the RPM Fusion and RKE2 stages skip RPMs that EPEL holds, so EPEL
+  # must not drop any (a dep they rely on would vanish from both trees).
+  # shellcheck disable=SC2086
+  stage_closure /repo/EPEL keep "/repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder" \
+    -- --setopt=reposdir=/etc/yum.repos.d --enablerepo=epel \
+    -- ${PKG_ARGS}
   createrepo_c /repo/EPEL
-  echo \"EPEL: \$(du -sh /repo/EPEL | cut -f1)  rpms=\$(find /repo/EPEL/Packages -name '*.rpm' | wc -l)\"
-"
+  echo "EPEL: $(du -sh /repo/EPEL | cut -f1)  rpms=$(find /repo/EPEL/Packages -name "*.rpm" | wc -l)"
+'
+
+{
+  echo "EPEL offline inventory — $(date -Is)"
+  echo "Source list: $PKG_FILE"
+  echo "Packages requested: ${PKGS[*]}"
+  echo
+  find "$EPEL_DIR/Packages" -name '*.rpm' -printf '%f\n' 2>/dev/null | sort
+} > "$EPEL_DIR/INVENTORY.txt"
+
 echo "Done. Offline EPEL: $EPEL_DIR"

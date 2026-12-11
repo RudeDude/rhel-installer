@@ -9,8 +9,8 @@
 # graphical shows progress and is required for interactive partitioning screens.
 graphical
 eula --agreed
-# Do not reboot automatically so you can confirm disks / post messages if needed.
-# Change to "reboot" once you trust the flow.
+# Reboot automatically after install completes.
+# Comment out (or use "halt") if you want to inspect post-install messages first.
 reboot
 
 # ---- Install source ----
@@ -85,44 +85,20 @@ set -x
 REPO_LABEL="__USB_REPO_LABEL__"
 MNT="/mnt/rhel8offline"
 LOCAL_DEFAULT="/var/lib/offline-repos"
-mkdir -p "$MNT" /etc/yum.repos.d/backup-original /usr/local/sbin /root/airgap-docs
+mkdir -p "$MNT" /etc/yum.repos.d/backup-original /usr/local/sbin /usr/local/share/airgap/scripts /root/airgap-docs
 
 if [ -f /etc/yum.repos.d/redhat.repo ]; then
   cp -a /etc/yum.repos.d/redhat.repo /etc/yum.repos.d/backup-original/ || true
 fi
 
-# --- EARLY: USB authorize + USBGuard (before any mount) ---
-mkdir -p /etc/modprobe.d
-cat > /etc/modprobe.d/offline-usb-authorize.conf <<'EOF'
-options usbcore authorized_default=1
-EOF
-for f in /etc/modprobe.d/*; do
-  [ -f "$f" ] || continue
-  sed -i -E \
-    -e 's/^(\s*install\s+usb-storage\s+\/bin\/(true|false))/\# airgap: \1/' \
-    -e 's/^(\s*blacklist\s+usb-storage)/\# airgap: \1/' \
-    "$f" 2>/dev/null || true
-done
-systemctl stop usbguard.service usbguard-dbus.service 2>/dev/null || true
-systemctl disable usbguard.service usbguard-dbus.service 2>/dev/null || true
-if [ -d /etc/usbguard ] || command -v usbguard >/dev/null 2>&1; then
-  mkdir -p /etc/usbguard /etc/usbguard/rules.d
-  [ -f /etc/usbguard/rules.conf ] && cp -a /etc/usbguard/rules.conf /etc/usbguard/rules.conf.bak-airgap 2>/dev/null || true
-  cat > /etc/usbguard/rules.d/10-airgap-allow-hid-storage.conf <<'EOF'
-allow with-interface equals { 03:*:* }
-allow with-interface equals { 08:*:* }
-allow with-interface equals { 09:*:* }
-EOF
-  {
-    echo "allow with-interface equals { 03:*:* }"
-    echo "allow with-interface equals { 08:*:* }"
-    echo "allow with-interface equals { 09:*:* }"
-    [ -f /etc/usbguard/rules.conf.bak-airgap ] && cat /etc/usbguard/rules.conf.bak-airgap
-  } > /etc/usbguard/rules.conf
-  chmod 0600 /etc/usbguard/rules.conf
-fi
+# Core helpers embedded at generate-kickstart time (available before USB mount).
+# airgap-common.sh must be embedded alongside enable-offline-repos.sh.
+cat > /usr/local/sbin/airgap-common.sh <<'__AIRGAP_COMMON_EOF__'
+__EMBED_AIRGAP_COMMON_SCRIPT__
+__AIRGAP_COMMON_EOF__
+chmod 755 /usr/local/sbin/airgap-common.sh
+cp -a /usr/local/sbin/airgap-common.sh /usr/local/share/airgap/scripts/airgap-common.sh
 
-# Core helpers embedded at generate-kickstart time (available before USB mount)
 cat > /usr/local/sbin/authorize-offline-usb.sh <<'__AIRGAP_AUTHORIZE_EOF__'
 __EMBED_AUTHORIZE_SCRIPT__
 __AIRGAP_AUTHORIZE_EOF__
@@ -175,6 +151,16 @@ name=Offline EPEL (USB $REPO_LABEL)
 baseurl=file://$MNT/EPEL
 enabled=0
 gpgcheck=0
+[offline-usb-rpmfusion]
+name=Offline RPM Fusion (USB $REPO_LABEL)
+baseurl=file://$MNT/RPMFusion
+enabled=0
+gpgcheck=0
+[offline-usb-rke2]
+name=Offline RKE2 (USB $REPO_LABEL)
+baseurl=file://$MNT/RKE2
+enabled=0
+gpgcheck=0
 EOF
 
 echo '%wheel ALL=(ALL) ALL' > /etc/sudoers.d/wheel
@@ -207,18 +193,12 @@ try_mount_offline() {
 
 try_mount_offline
 
-# Install ALL helpers/docs from media as soon as USB is visible (overrides embeds with media copies)
-if [ -x "$MNT/scripts/install-airgap-helpers.sh" ]; then
-  bash "$MNT/scripts/install-airgap-helpers.sh" "$MNT" || true
-elif [ -d "$MNT/scripts" ]; then
-  for s in authorize-offline-usb.sh mount-offline-usb.sh enable-offline-repos.sh \
-           offline-repo-status.sh configure-grub-timeout.sh \
-           airgap-setup-1-copy-mirror.sh airgap-setup-2-install.sh \
-           update-target-repo-from-usb.sh install-airgap-helpers.sh; do
-    [ -f "$MNT/scripts/$s" ] && cp -a "$MNT/scripts/$s" /usr/local/sbin/ && chmod 755 /usr/local/sbin/$s
-  done
-  mkdir -p /root/airgap-docs
-  [ -d "$MNT/docs" ] && cp -a "$MNT/docs"/. /root/airgap-docs/
+# Install ALL helpers/docs from media as soon as USB is visible (overrides embeds with media copies).
+# airgap_install_helpers_from runs the media's install-airgap-helpers.sh, or else copies
+# the helpers named in target-scripts.list. Run it under bash: this %post is /bin/sh
+# (POSIX mode), which cannot parse airgap-common.sh.
+if [ -d "$MNT/scripts" ]; then
+  bash -c '. /usr/local/sbin/airgap-common.sh && airgap_install_helpers_from "$1"' _ "$MNT" || true
 fi
 
 # Always write comprehensive root README (embedded — works even if USB not mounted yet)

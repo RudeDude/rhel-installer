@@ -9,26 +9,23 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-
-if [[ -f "$ROOT/config.env" ]]; then
-  # shellcheck disable=SC1091
-  set +u
-  source "$ROOT/config.env"
-  set -u
-fi
+# shellcheck source=scripts/lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+load_config_env "$ROOT"
 
 SOURCE_ISO="${SOURCE_ISO:-$ROOT/rhel-8.10-fips-stig.iso}"
 KS_IN="${KS_IN:-$ROOT/out/ks.cfg}"
 OUT_ISO="${OUT_ISO:-$ROOT/out/rhel-8.10-airgap-ks.iso}"
 WORK="${WORK:-$ROOT/out/iso-work}"
 PRESERVE_STIG_BOOT_ARGS="${PRESERVE_STIG_BOOT_ARGS:-yes}"
+KS_ENABLE_FIPS="${KS_ENABLE_FIPS:-yes}"
 
 if [[ ! -f "$SOURCE_ISO" ]]; then
   echo "SOURCE_ISO not found: $SOURCE_ISO" >&2
   exit 1
 fi
 if [[ ! -f "$KS_IN" ]]; then
-  echo "Kickstart not found: $KS_IN — run ./scripts/02-build-kickstart-iso.sh first" >&2
+  echo "Kickstart not found: $KS_IN — run ./scripts/lib/generate-kickstart.sh (or ./scripts/02-build-kickstart-iso.sh) first" >&2
   exit 1
 fi
 command -v xorriso >/dev/null 2>&1 || { echo "xorriso required"; exit 1; }
@@ -62,7 +59,6 @@ fi
 #   both           — data first; also keep a copy inside the ISO image
 USB_REPO_LABEL="${USB_REPO_LABEL:-RHEL8OFFLINE}"
 KS_BOOT_SOURCE="${KS_BOOT_SOURCE:-data}"
-KS_CD="inst.ks=cdrom:/ks/ks.cfg"
 case "$KS_BOOT_SOURCE" in
   iso)
     KS_HD="inst.ks=hd:LABEL=${VOL_ID}:/ks/ks.cfg"
@@ -79,41 +75,39 @@ case "$KS_BOOT_SOURCE" in
     ;;
 esac
 
-python3 - "$WORK/extract" "$KS_HD" "$KS_CD" "$PRESERVE_STIG_BOOT_ARGS" <<'PY'
+python3 - "$WORK/extract" "$KS_HD" "$KS_ENABLE_FIPS" "$PRESERVE_STIG_BOOT_ARGS" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
-ks_hd, ks_cd, preserve = sys.argv[2], sys.argv[3], sys.argv[4].lower() == "yes"
+ks_hd = sys.argv[2]
+enable_fips = sys.argv[3].lower() in ("yes", "1", "true")
+preserve = sys.argv[4].lower() in ("yes", "1", "true")
+
+BOOT_LINE_RE = re.compile(r"^\s*(append|linux(efi)?)\s+")
 
 def patch_line(line: str) -> str:
-    if not re.search(r"(\bappend\b|^\s*linux(efi)?\s+)", line):
-        # grub may use "linux " without efi on these ISOs
-        if not re.search(r"^\s*linux\s+", line) and not re.search(r"^\s*append\s+", line):
-            return line
-    # Remove any existing inst.ks=...
-    line = re.sub(r"\s*inst\.ks=\S+", "", line)
-    line = line.rstrip("\n")
-    # Prefer hd:LABEL form (matches existing Image Builder style)
+    # Remove any existing inst.ks=... (existing FIPS/STIG kernel args are preserved)
+    line = re.sub(r"\s*inst\.ks=\S+", "", line).rstrip("\n")
     if not line.endswith(" "):
         line += " "
     line += ks_hd
-    # Ensure fips=1 if preserve / not present
-    if preserve and "fips=1" not in line and re.search(r"(vmlinuz|initrd.img|quiet)", line):
-        # only add to kernel command lines
-        if re.search(r"(\bappend\b|^\s*linux)", line):
-            line += " fips=1"
+    # Only inject fips=1 if KS_ENABLE_FIPS=yes (do not force it onto nofips ISOs)
+    if enable_fips and preserve and "fips=1" not in line and re.search(r"(vmlinuz|initrd\.img|quiet)", line):
+        line += " fips=1"
     return line + "\n"
 
-for path in list(root.rglob("*.cfg")) + list(root.rglob("*.conf")):
+# Restrict to boot configuration directories — never scan ks/ks.cfg itself
+boot_dirs = [d for d in (root / "EFI", root / "isolinux", root / "boot") if d.is_dir()]
+cfg_files = []
+for bdir in boot_dirs:
+    cfg_files.extend(bdir.rglob("*.cfg"))
+    cfg_files.extend(bdir.rglob("*.conf"))
+
+for path in cfg_files:
     if not path.is_file():
         continue
     text = path.read_text(encoding="utf-8", errors="replace")
     orig = text
-    out = []
-    for line in text.splitlines(True):
-        if re.search(r"^\s*append\s+", line) or re.search(r"^\s*linux(efi)?\s+", line) or re.search(r"^\s*linux\s+", line):
-            out.append(patch_line(line))
-        else:
-            out.append(line)
+    out = [patch_line(line) if BOOT_LINE_RE.search(line) else line for line in text.splitlines(True)]
     text = "".join(out)
 
     if path.name == "grub.cfg":
@@ -134,15 +128,16 @@ for path in list(root.rglob("*.cfg")) + list(root.rglob("*.conf")):
 PY
 
 echo "==> inst.ks references:"
-grep -R "inst.ks=" "$WORK/extract" --include='*.cfg' --include='*.conf' | head -n 30 || true
+grep -R "inst.ks=" "$WORK/extract/EFI" "$WORK/extract/isolinux" "$WORK/extract/boot" \
+  --include='*.cfg' --include='*.conf' 2>/dev/null | head -n 30 || true
 
 echo "==> Rebuilding hybrid ISO -> $OUT_ISO"
 rm -f "$OUT_ISO"
 
-# Detect whether this is EFI-only style with images/efiboot.img
-EFIBOOT=""
+# Detect whether this ISO includes images/efiboot.img
+EFI_ARGS=()
 if [[ -f "$WORK/extract/images/efiboot.img" ]]; then
-  EFIBOOT="images/efiboot.img"
+  EFI_ARGS=(-eltorito-alt-boot -e "images/efiboot.img" -no-emul-boot -isohybrid-gpt-basdat)
 fi
 
 xorriso -as mkisofs \
@@ -158,10 +153,7 @@ xorriso -as mkisofs \
   -no-emul-boot \
   -boot-load-size 4 \
   -boot-info-table \
-  -eltorito-alt-boot \
-  -e "$EFIBOOT" \
-  -no-emul-boot \
-  -isohybrid-gpt-basdat \
+  "${EFI_ARGS[@]}" \
   "$WORK/extract"
 
 ls -lh "$OUT_ISO"

@@ -8,17 +8,8 @@ cd "$ROOT"
 LIB="$ROOT/scripts/lib"
 # shellcheck source=scripts/lib/common.sh
 source "$LIB/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 PKG_FILE="${1:-$ROOT/packages/rpmfusion-extra.txt}"
 FUSION_DIR="$REPO_DIR/RPMFusion"
 
@@ -46,40 +37,39 @@ if ! docker exec -u 0 "$CONTAINER_NAME" rpm -q rpmfusion-free-release >/dev/null
   exit 1
 fi
 
+RPMFUSION_SKIP_NONFREE="${RPMFUSION_SKIP_NONFREE:-0}"
 pkg_args="${PKGS[*]}"
-echo "==> dnf download --resolve --alldeps -> /repo/RPMFusion/Packages"
-docker exec -u 0 "$CONTAINER_NAME" bash -lc "
+echo "==> Resolve RPM Fusion deps; download only what the offline trees lack -> /repo/RPMFusion/Packages"
+# stage_closure (lib/common.sh) runs inside the container.
+docker exec -u 0 \
+  -e "PKG_ARGS=${pkg_args}" \
+  -e "RPMFUSION_SKIP_NONFREE=${RPMFUSION_SKIP_NONFREE}" \
+  "$CONTAINER_NAME" bash -lc "$(declare -f stage_closure)"'
   set -euo pipefail
-  mkdir -p /repo/RPMFusion/Packages
-  cd /repo/RPMFusion/Packages
-  dnf -y download --resolve --alldeps \
-    --setopt=reposdir=/etc/yum.repos.d \
-    --enablerepo=epel \
-    --enablerepo=rpmfusion-free* \
-    --enablerepo=rpmfusion-nonfree* \
-    $pkg_args
-  find /repo/RPMFusion -name '*.rpm' -type f ! -path '/repo/RPMFusion/Packages/*' \
-    -exec mv -n {} /repo/RPMFusion/Packages/ \\; 2>/dev/null || true
-  pruned=0
-  for rpm in /repo/RPMFusion/Packages/*.rpm; do
-    [[ -f \"\$rpm\" ]] || continue
-    base=\$(basename \"\$rpm\")
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL \
-         -name \"\$base\" 2>/dev/null | grep -q .; then
-      rm -f \"\$rpm\"; pruned=\$((pruned+1))
-    fi
-  done
-  echo \"  pruned \$pruned duplicate RPMs\"
+  trap "rm -rf /repo/RPMFusion/Packages.staging" EXIT
+  repo_args=(--setopt=reposdir=/etc/yum.repos.d --enablerepo=epel --enablerepo=rpmfusion-free*)
+  if [[ "${RPMFUSION_SKIP_NONFREE:-0}" != "1" ]]; then
+    repo_args+=(--enablerepo=rpmfusion-nonfree*)
+  else
+    # Not enabling is not enough: an installed nonfree release enables its repos.
+    repo_args+=("--disablerepo=rpmfusion-nonfree*")
+  fi
+  # exact: nothing dedupes against RPMFusion, so RPMs the list no longer needs
+  # are dropped (older versions, or nonfree ones after RPMFUSION_SKIP_NONFREE=1).
+  # shellcheck disable=SC2086
+  stage_closure /repo/RPMFusion exact "/repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL" \
+    -- "${repo_args[@]}" \
+    -- ${PKG_ARGS}
   createrepo_c /repo/RPMFusion
-  echo \"RPMFusion: \$(du -sh /repo/RPMFusion | cut -f1)  rpms=\$(find /repo/RPMFusion/Packages -name '*.rpm' | wc -l)\"
-  for p in $pkg_args; do
-    if find /repo/RPMFusion/Packages -name \"\${p}*.rpm\" | grep -q .; then
-      echo \"  OK leaf: \$p\"
+  echo "RPMFusion: $(du -sh /repo/RPMFusion | cut -f1)  rpms=$(find /repo/RPMFusion/Packages -name "*.rpm" | wc -l)"
+  for p in ${PKG_ARGS}; do
+    if find /repo/RPMFusion/Packages -name "${p}*.rpm" | grep -q .; then
+      echo "  OK leaf: $p"
     else
-      echo \"  WARN: no rpm matching \$p\" >&2
+      echo "  WARN: no rpm matching $p" >&2
     fi
   done
-"
+'
 
 {
   echo "RPM Fusion offline inventory — $(date -Is)"

@@ -9,7 +9,7 @@
 # Layout after success:
 #   [0 .. ISO image]  isohybrid RHEL installer (dd of custom kickstart ISO)
 #   [after ISO .. end] ext4 LABEL=RHEL8OFFLINE:
-#       BaseOS/ AppStream/ CodeReadyBuilder/ EPEL/ RPMFusion/ python-wheels/
+#       BaseOS/ AppStream/ CodeReadyBuilder/ EPEL/ RPMFusion/ RKE2/ python-wheels/
 #       packages/ docs/ scripts/ ks/ README-ON-MEDIA.txt
 #
 # Usage:
@@ -21,15 +21,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ -f "$ROOT/config.env" ]]; then
-  # shellcheck disable=SC1091
-  set +u
-  source "$ROOT/config.env"
-  set -u
-fi
-
 # Resolve relative paths from project root
 cd "$ROOT"
+# shellcheck source=scripts/lib/common.sh
+source "$ROOT/scripts/lib/common.sh"
+load_config_env "$ROOT"
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -79,11 +75,6 @@ SOURCE_ISO_PATH="${SOURCE_ISO:-$ROOT/rhel-8.10-fips-stig.iso}"
 if [[ "$SOURCE_ISO_PATH" != /* ]]; then
   SOURCE_ISO_PATH="$ROOT/${SOURCE_ISO_PATH#./}"
 fi
-REPO_DIR_CFG="${REPO_DIR:-$ROOT/out/offline-repo}"
-if [[ "$REPO_DIR_CFG" != /* ]]; then
-  REPO_DIR_CFG="$ROOT/${REPO_DIR_CFG#./}"
-fi
-REPO_DIR="$REPO_DIR_CFG"
 USB_REPO_LABEL="${USB_REPO_LABEL:-RHEL8OFFLINE}"
 ISO=""
 
@@ -108,7 +99,6 @@ pick_iso() {
   echo "ERROR: Custom ISO not found: $CUSTOM_ISO" >&2
   echo "  1) Set password hashes in config.env" >&2
   echo "  2) ./scripts/02-build-kickstart-iso.sh" >&2
-  echo "  3) ./scripts/02-build-kickstart-iso.sh" >&2
   echo "  Or re-run with --allow-stock-iso to write the unpatched FIPS ISO (not recommended for final media)." >&2
   return 1
 }
@@ -138,15 +128,23 @@ preflight() {
     return 1
   fi
 
-  # Never operate on the disk that backs /
-  local root_src
-  root_src="$(findmnt -n -o SOURCE / || true)"
-  if [[ -n "$root_src" ]] && [[ "$root_src" == "$DEVICE"* ]]; then
+  # Never operate on the disk that backs / (including LVM / dm-crypt parents).
+  # findmnt -v drops a btrfs "[/subvol]" suffix; readlink resolves /dev/disk/by-id
+  # links. lsblk needs list mode (-l): its default tree output prefixes every
+  # ancestor with "└─", so an exact-line match on the disk name would never hit.
+  local root_src dev_path dev_base
+  root_src="$(findmnt -nv -o SOURCE / || true)"
+  dev_path="$(readlink -f "$DEVICE")"
+  dev_base="$(basename "$dev_path")"
+  if [[ -n "$root_src" ]] && {
+       [[ "$root_src" == "$dev_path"* ]] || \
+       lsblk -lsn -o NAME "$root_src" 2>/dev/null | grep -qx "$dev_base"
+     }; then
     echo "ERROR: $DEVICE appears to back root filesystem ($root_src). Aborting." >&2
     return 1
   fi
-  if findmnt -n "$DEVICE" >/dev/null 2>&1; then
-    echo "WARN: $DEVICE or a child is mounted — will unmount before write (real run only)."
+  if lsblk -ln -o MOUNTPOINT "$DEVICE" 2>/dev/null | grep -q .; then
+    echo "WARN: $DEVICE or a child partition is mounted — will unmount before write (real run only)."
   fi
 
   # Prefer USB-attached disks
@@ -182,7 +180,7 @@ preflight() {
     rc=1
   else
     du -sh "$REPO_DIR" 2>/dev/null || true
-    for d in BaseOS AppStream CodeReadyBuilder EPEL RPMFusion; do
+    for d in BaseOS AppStream CodeReadyBuilder EPEL RPMFusion RKE2; do
       if [[ -d "$REPO_DIR/$d" ]]; then
         local n
         n="$(find "$REPO_DIR/$d" -name '*.rpm' 2>/dev/null | wc -l)"
@@ -215,9 +213,9 @@ preflight() {
       fi
     fi
     local sync_running=0
-    if docker top rhel8-reposync 2>/dev/null | grep -q 'dnf reposync'; then
+    if docker top "$CONTAINER_NAME" 2>/dev/null | grep -q 'dnf reposync'; then
       sync_running=1
-      echo "WARN: reposync is still running in container rhel8-reposync"
+      echo "WARN: reposync is still running in container $CONTAINER_NAME"
     fi
     if [[ ! -d "$REPO_DIR/CodeReadyBuilder" ]]; then
       echo "WARN: CodeReadyBuilder not present yet (optional but useful)"
@@ -230,10 +228,10 @@ preflight() {
     if [[ "$sync_running" -eq 1 && "$ALLOW_INCOMPLETE_REPO" -eq 0 ]]; then
       if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "NOTE: Real sudo run will REFUSE while reposync is active (unless --allow-incomplete-repo)."
-        echo "      Wait for ALL_SYNC_COMPLETE in the download log first."
+        echo "      Wait for ./scripts/01-fetch-offline-content.sh to finish first."
       else
         echo "ERROR: Offline repo download still in progress." >&2
-        echo "       Wait for ALL_SYNC_COMPLETE in out/logs/LATEST_DOWNLOAD, or pass" >&2
+        echo "       Wait for ./scripts/01-fetch-offline-content.sh to finish, or pass" >&2
         echo "       --allow-incomplete-repo to write a partial tree now." >&2
         rc=1
       fi
@@ -242,7 +240,7 @@ preflight() {
 
   echo
   echo "Content that will be copied onto the data partition:"
-  echo "  - Full offline-repo tree (BaseOS, AppStream, CRB, EPEL, python-wheels)"
+  echo "  - Full offline-repo tree (BaseOS, AppStream, CRB, EPEL, RPMFusion, RKE2, python-wheels)"
   echo "  - packages/*.txt (package lists)"
   echo "  - docs/ (ROOT-HOME-README, OFFLINE-INSTALL, ADDING-PACKAGES, …)"
   echo "  - scripts/ (all target helpers via target-scripts.list)"
@@ -286,7 +284,7 @@ plan() {
    - Writes isohybrid installer to the start of the disk
 3. Create a Linux partition in free space starting at ~${start_mib} MiB to end of disk
 4. mkfs.ext4 -L $USB_REPO_LABEL <new-partition>
-5. rsync -aH $REPO_DIR/  (BaseOS, AppStream, CRB, EPEL, python-wheels, …)
+5. rsync -aH $REPO_DIR/  (BaseOS, AppStream, CRB, EPEL, RPMFusion, RKE2, python-wheels, …)
 6. Overlay offline reference material:
      packages/  docs/ (incl. ROOT-HOME-README)  scripts/ (all target helpers)  ks/ks.cfg
 7. Write README-ON-MEDIA.txt pointing at docs/ROOT-HOME-README.md + OFFLINE-INSTALL.md
@@ -314,11 +312,11 @@ resolve_data_part() {
   udevadm settle 2>/dev/null || true
 
   local best="" best_start=0
-  while read -r part pstart; do
-    [[ -z "$part" || -z "$pstart" ]] && continue
-    # pstart from lsblk -b -n -o NAME,START is in sectors on some versions;
-    # use /sys for reliability
-    local sys="/sys/block/$(basename "$DEVICE")/$(basename "$part")/start"
+  while read -r part; do
+    [[ -z "$part" ]] && continue
+    local pbase
+    pbase="$(basename "$part")"
+    local sys="/sys/block/$(basename "$DEVICE")/${pbase}/start"
     local sectors=0
     if [[ -f "$sys" ]]; then
       sectors="$(cat "$sys")"
@@ -326,11 +324,7 @@ resolve_data_part() {
     local byte_start=$(( sectors * 512 ))
     if (( byte_start >= start_bytes - 1048576 )); then
       if [[ -z "$best" || "$byte_start" -gt "$best_start" ]]; then
-        best="/dev/$(basename "$part")"
-        # if lsblk gave full path already
-        if [[ -b "/dev/$(basename "$part")" ]]; then
-          best="/dev/$(basename "$part")"
-        fi
+        best="/dev/${pbase}"
         best_start=$byte_start
       fi
     fi
@@ -515,60 +509,14 @@ do_write() {
     exit 1
   fi
 
-  # Explicitly ensure critical offline content is present (in case REPO_DIR was incomplete)
-  echo "==> Ensuring EPEL / RPM Fusion / Python wheels, docs, and install helpers are on media"
-  if [[ -d "$REPO_DIR/EPEL" ]]; then
-    rsync -aH "$REPO_DIR/EPEL"/ "$MNT/EPEL"/
-  fi
-  if [[ -d "$REPO_DIR/RPMFusion" ]]; then
-    rsync -aH "$REPO_DIR/RPMFusion"/ "$MNT/RPMFusion"/
-  fi
-  if [[ -d "$REPO_DIR/python-wheels" ]]; then
-    rsync -aH "$REPO_DIR/python-wheels"/ "$MNT/python-wheels"/
-  elif [[ -d "$ROOT/out/offline-repo/python-wheels" ]]; then
+  # Fallback if PYTHON_WHEEL_DIR was staged outside REPO_DIR
+  if [[ ! -d "$MNT/python-wheels" && -d "$ROOT/out/offline-repo/python-wheels" ]]; then
     rsync -aH "$ROOT/out/offline-repo/python-wheels"/ "$MNT/python-wheels"/
   fi
 
-  # Package lists + offline documentation for air-gapped operators
-  mkdir -p "$MNT/packages" "$MNT/docs" "$MNT/ks" "$MNT/scripts"
-  if [[ -d "$ROOT/packages" ]]; then
-    rsync -aH --include='*.txt' --exclude='*' "$ROOT/packages"/ "$MNT/packages"/ 2>/dev/null || \
-      cp -a "$ROOT/packages"/*.txt "$MNT/packages/" 2>/dev/null || true
-  fi
-  if [[ -d "$ROOT/docs" ]]; then
-    rsync -aH "$ROOT/docs"/ "$MNT/docs"/
-  fi
-  [[ -f "$ROOT/README.md" ]] && cp -a "$ROOT/README.md" "$MNT/docs/PROJECT-README.md"
-  # Primary entry point for operators on the stick
-  if [[ -f "$ROOT/docs/OFFLINE-INSTALL.md" ]]; then
-    cp -a "$ROOT/docs/OFFLINE-INSTALL.md" "$MNT/OFFLINE-INSTALL.md"
-  fi
-
-  if [[ -f "$ROOT/out/ks.cfg" ]]; then
-    cp -a "$ROOT/out/ks.cfg" "$MNT/ks/ks.cfg"
-  else
-    echo "WARN: out/ks.cfg missing — not copied"
-  fi
-  # All target-facing helpers (single list)
-  if [[ -f "$ROOT/scripts/target-scripts.list" ]]; then
-    cp -a "$ROOT/scripts/target-scripts.list" "$MNT/scripts/"
-    mapfile -t _ts < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-      "$ROOT/scripts/target-scripts.list")
-  else
-    _ts=(airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh
-         enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh
-         install-airgap-helpers.sh airgap-setup-1-copy-mirror.sh
-         airgap-setup-2-install.sh update-target-repo-from-usb.sh
-         install-binary-tools.sh)
-  fi
-  for s in "${_ts[@]}"; do
-    if [[ -f "$ROOT/scripts/$s" ]]; then
-      cp -a "$ROOT/scripts/$s" "$MNT/scripts/"
-      chmod 755 "$MNT/scripts/$s"
-    else
-      echo "WARN: target script missing: $s" >&2
-    fi
-  done
+  # Package lists, docs, kickstart, and target-facing scripts (pruning stale files)
+  echo "==> Staging ks/ks.cfg, target scripts, package lists, and docs"
+  stage_operator_files "$ROOT" "$MNT"
 
   # Verify critical paths landed on the stick
   local missing=0
@@ -589,38 +537,8 @@ do_write() {
     exit 1
   fi
 
-  cat > "$MNT/README-ON-MEDIA.txt" <<EOF
-RHEL 8.10 air-gapped media
-Created: $(date -Is)
-Installer ISO written to start of this USB: $(basename "$ISO")
-Repo filesystem label: $USB_REPO_LABEL
-
-START HERE:
-  docs/ROOT-HOME-README.md   (installed as /root/README.md on target)
-  docs/OFFLINE-INSTALL.md    (also OFFLINE-INSTALL.md at partition root)
-
-Layout:
-  BaseOS/  AppStream/  CodeReadyBuilder/
-  EPEL/                 # htop, nload, pv, keepassxc, rdesktop, …
-  RPMFusion/            # ffmpeg, gstreamer codecs, …
-  python-wheels/        # pipx + deps (offline pip)
-  packages/             # required.txt, epel-extra.txt, python-extra.txt, …
-  docs/                 # ROOT-HOME-README, OFFLINE-INSTALL, ADDING-PACKAGES, …
-  scripts/              # all target helpers (airgap-setup-*, authorize, update, …)
-  ks/ks.cfg
-
-Quick start on installed system (two steps):
-  sudo authorize-offline-usb.sh
-  sudo mount -L $USB_REPO_LABEL /mnt/rhel8offline
-  sudo bash /mnt/rhel8offline/scripts/airgap-setup-1-copy-mirror.sh   # STEP 1 of 2
-  sudo umount /mnt/rhel8offline
-  # unplug USB, then:
-  sudo airgap-setup-2-install.sh                                      # STEP 2 of 2
-
-  # Day-to-day (no USB): see /root/README.md
-  #   sudo offline-repo-status.sh
-  #   sudo dnf install <package>
-EOF
+  write_readme_on_media "$MNT" "$USB_REPO_LABEL" \
+    "RHEL 8.10 air-gapped media (installer ISO: $(basename "$ISO"))"
 
   sync
   umount "$MNT"

@@ -23,35 +23,29 @@ if [[ -z "$SRC" || ! -d "$SRC" ]]; then
   exit 1
 fi
 
+AIRGAP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=airgap-common.sh
+if [[ -f "${AIRGAP_SELF_DIR}/airgap-common.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "${AIRGAP_SELF_DIR}/airgap-common.sh"
+elif [[ -f /usr/local/share/airgap/scripts/airgap-common.sh ]]; then
+  # shellcheck disable=SC1091
+  source /usr/local/share/airgap/scripts/airgap-common.sh
+elif [[ -f "$SRC/scripts/airgap-common.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$SRC/scripts/airgap-common.sh"
+else
+  echo "ERROR: airgap-common.sh not found beside this script, under /usr/local/share/airgap/scripts/, or in $SRC/scripts/" >&2
+  exit 1
+fi
+
 SBIN=/usr/local/sbin
 SHARE=/usr/local/share/airgap
 ROOT_DOCS=/root/airgap-docs
 mkdir -p "$SBIN" "$SHARE/scripts" "$SHARE/packages" "$ROOT_DOCS" /root /root/airgap-packages
 
-# Prefer target-scripts.list on media; fall back to built-in list
-HELPERS=()
-if [[ -f "$SRC/scripts/target-scripts.list" ]]; then
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%%#*}"
-    line="$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    [[ -n "$line" ]] && HELPERS+=("$line")
-  done < "$SRC/scripts/target-scripts.list"
-fi
-if [[ ${#HELPERS[@]} -eq 0 ]]; then
-  HELPERS=(
-    airgap-common.sh
-    authorize-offline-usb.sh
-    mount-offline-usb.sh
-    enable-offline-repos.sh
-    offline-repo-status.sh
-    configure-grub-timeout.sh
-    install-airgap-helpers.sh
-    airgap-setup-1-copy-mirror.sh
-    airgap-setup-2-install.sh
-    update-target-repo-from-usb.sh
-    install-binary-tools.sh
-  )
-fi
+# target-scripts.list from $SRC (then installed copies; built-in fallback in airgap-common.sh)
+mapfile -t HELPERS < <(airgap_read_target_scripts "$SRC")
 
 echo "==> Installing air-gap helpers from $SRC"
 
@@ -134,7 +128,9 @@ EOF
 rm -f /etc/motd.d/99-offline-repos 2>/dev/null || true
 
 echo "==> Helpers installed under $SBIN"
-ls -1 "$SBIN"/airgap-common.sh "$SBIN"/authorize* "$SBIN"/mount-offline* \
-  "$SBIN"/enable-offline* "$SBIN"/offline-repo* "$SBIN"/airgap-setup* \
-  "$SBIN"/update-target* "$SBIN"/install-airgap* 2>/dev/null || true
+for s in "${HELPERS[@]}"; do
+  if [[ -e "$SBIN/$s" ]]; then
+    echo "$SBIN/$s"
+  fi
+done
 echo "==> Docs: /root/README.md  |  $ROOT_DOCS"

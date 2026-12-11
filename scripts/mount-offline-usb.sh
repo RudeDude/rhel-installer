@@ -71,12 +71,28 @@ if [[ -z "$DEV" ]]; then
   done < <(blkid -o device 2>/dev/null || true)
 fi
 
-# 4) Scan blkid for ext4 multi-GB; prefer ones that contain BaseOS/
+is_usb_or_removable() {
+  local dev="$1" pk parent tran rmflag
+  pk="$(lsblk -no PKNAME "$dev" 2>/dev/null | head -1 || true)"
+  if [[ -n "$pk" && -b "/dev/$pk" ]]; then
+    parent="/dev/$pk"
+  else
+    parent="$dev"
+  fi
+  tran="$(lsblk -dn -o TRAN "$parent" 2>/dev/null || true)"
+  rmflag="$(lsblk -dn -o RM "$parent" 2>/dev/null | tr -d '[:space:]' || true)"
+  [[ "${tran,,}" == "usb" || "$rmflag" == "1" ]]
+}
+
+# 4) Scan blkid for unmounted multi-GB ext4/xfs on USB/removable disks only;
+#    prefer ones that contain BaseOS/ and AppStream/.
 if [[ -z "$DEV" ]]; then
-  echo "LABEL=$LABEL not found — scanning for offline-repo filesystem..." >&2
-  best="" bestsz=0
+  echo "LABEL=$LABEL not found — scanning USB/removable devices for offline-repo filesystem..." >&2
+  best="" bestsz=0 best_ft=""
   while read -r name; do
     [[ -b "$name" ]] || continue
+    is_usb_or_removable "$name" || continue
+    findmnt -n "$name" >/dev/null 2>&1 && continue
     ft="$(blkid -o value -s TYPE "$name" 2>/dev/null || true)"
     [[ "$ft" == "ext4" || "$ft" == "xfs" ]] || continue
     sz="$(blockdev --getsize64 "$name" 2>/dev/null || echo 0)"
@@ -89,11 +105,12 @@ if [[ -z "$DEV" ]]; then
     if (( sz > bestsz )); then
       bestsz=$sz
       best="$name"
+      best_ft="$ft"
     fi
   done < <(blkid -o device 2>/dev/null || true)
   if [[ -z "$DEV" && -n "$best" ]]; then
     DEV="$best"
-    echo "Using largest multi-GB $ft candidate: $DEV (verify contents after mount)" >&2
+    echo "Using largest multi-GB USB ${best_ft} candidate: $DEV (verify contents after mount)" >&2
   fi
 fi
 

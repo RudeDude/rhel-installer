@@ -280,3 +280,56 @@ airgap_local_mirror_ok() {
   [[ -d "$root/BaseOS/repodata" || -d "$root/BaseOS/Packages" ]] && \
   [[ -d "$root/AppStream/repodata" || -d "$root/AppStream/Packages" ]]
 }
+
+# Emit target script names from target-scripts.list (single fallback if absent)
+airgap_read_target_scripts() {
+  local src="${1:-}" list=""
+  for cand in \
+    "${src:+${src}/scripts/target-scripts.list}" \
+    /usr/local/share/airgap/scripts/target-scripts.list \
+    "${LOCAL_REPO_ROOT:-/var/lib/offline-repos}/scripts/target-scripts.list"
+  do
+    if [[ -n "$cand" && -f "$cand" ]]; then
+      list="$cand"
+      break
+    fi
+  done
+  if [[ -n "$list" ]]; then
+    sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$list"
+  else
+    printf '%s\n' \
+      airgap-common.sh \
+      authorize-offline-usb.sh \
+      mount-offline-usb.sh \
+      enable-offline-repos.sh \
+      offline-repo-status.sh \
+      configure-grub-timeout.sh \
+      install-airgap-helpers.sh \
+      airgap-setup-1-copy-mirror.sh \
+      airgap-setup-2-install.sh \
+      install-binary-tools.sh \
+      update-target-repo-from-usb.sh
+  fi
+}
+
+# Install air-gap helpers/docs from a USB or local mirror root
+airgap_install_helpers_from() {
+  local src="$1"
+  if [[ -x "$src/scripts/install-airgap-helpers.sh" ]]; then
+    bash "$src/scripts/install-airgap-helpers.sh" "$src" || true
+  elif [[ -x /usr/local/sbin/install-airgap-helpers.sh ]]; then
+    /usr/local/sbin/install-airgap-helpers.sh "$src" || true
+  else
+    airgap_log "WARN: install-airgap-helpers.sh not found; minimal helper copy from $src"
+    mkdir -p /usr/local/sbin /usr/local/share/airgap/scripts /root/airgap-docs
+    local s
+    while IFS= read -r s; do
+      [[ -n "$s" && -f "$src/scripts/$s" ]] || continue
+      cp -a "$src/scripts/$s" /usr/local/sbin/
+      cp -a "$src/scripts/$s" /usr/local/share/airgap/scripts/
+      chmod 755 "/usr/local/sbin/$s" "/usr/local/share/airgap/scripts/$s"
+    done < <(airgap_read_target_scripts "$src")
+    [[ -d "$src/docs" ]] && cp -a "$src/docs"/. /root/airgap-docs/ 2>/dev/null || true
+    [[ -f "$src/docs/ROOT-HOME-README.md" ]] && cp -a "$src/docs/ROOT-HOME-README.md" /root/README.md
+  fi
+}

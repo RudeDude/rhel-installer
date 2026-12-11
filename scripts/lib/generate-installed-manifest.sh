@@ -11,14 +11,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+load_config_env "$ROOT"
 
 OUT="${1:-$ROOT/docs/INSTALLED-SOFTWARE-MANIFEST.md}"
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
 INCLUDE_RECOMMENDED="${INCLUDE_RECOMMENDED:-yes}"
 
 list_sorted() {

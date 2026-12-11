@@ -44,8 +44,9 @@ if [[ ! -f "$LIST" ]]; then
   exit 1
 fi
 
-mapfile -t LINES < <(sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$LIST")
-if [[ ${#LINES[@]} -eq 0 ]]; then
+# Not LINES: bash 5 overwrites that with the terminal height (checkwinsize).
+mapfile -t TOOL_LINES < <(sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$LIST")
+if [[ ${#TOOL_LINES[@]} -eq 0 ]]; then
   log "No binary tools listed in $LIST (skip)"
   exit 0
 fi
@@ -60,7 +61,7 @@ BIN_TOOLS=()        # names installed into BIN_DIR (for version checks)
 PLUGIN_DIRS=()      # plugin directory names under HELM_PLUGINS_DIR
 fail=0
 
-for line in "${LINES[@]}"; do
+for line in "${TOOL_LINES[@]}"; do
   read -r name version kind sha url member <<<"$line"
   asset="$FILES/${name}-${version}-${url##*/}"
 

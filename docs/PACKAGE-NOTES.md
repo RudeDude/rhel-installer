@@ -1,7 +1,7 @@
 # Package name notes (RHEL 8.10)
 
-| You asked for | RHEL 8 package / notes |
-|---------------|-------------------------|
+| Requested tool / name | RHEL 8 package / notes |
+|-----------------------|-------------------------|
 | chrony | `chrony` (preferred NTP client/server) |
 | nano | `nano` |
 | bc | `bc` |
@@ -9,7 +9,7 @@
 | jq | `jq` |
 | python 3 + pip | `python3`, `python3-pip`, `python3-setuptools` |
 | python 3.11 (for pipx) | `python3.11`, `python3.11-pip`, `python3.11-setuptools` |
-| pipx | **No RPM** — staged as **wheels** via `packages/python-extra.txt` + `./scripts/01-fetch-offline-content.sh` |
+| pipx | **No RPM** on RHEL 8 / EPEL 8 — staged as **wheels** via `packages/python-extra.txt` + `./scripts/01-fetch-offline-content.sh` (`out/offline-repo/python-wheels/`). Install with `python3.11 -m pip install --no-index --find-links=…`. |
 | tcpdump | `tcpdump` |
 | java 8 | `java-1.8.0-openjdk` (+ `-devel` / `-headless` as needed) |
 | java 11 | `java-11-openjdk` (+ `-devel` / `-headless`) |
@@ -30,7 +30,6 @@
 | rdesktop | Classic client is **EPEL** `rdesktop`; RHEL AppStream has **`freerdp`** (`xfreerdp`) |
 | keepassx | Abandoned upstream; use **EPEL `keepassxc`** (KeepassXC) |
 | pv | **`pv` — EPEL 8 only** (pipe viewer) |
-| pipx | **No RPM** on RHEL 8 / EPEL 8. **Pre-stage wheels** (`python-extra.txt` → `out/offline-repo/python-wheels/`). Install with `python3.11 -m pip install --no-index --find-links=…`. |
 | ntpdate | **Removed** — not in RHEL 8; use `chrony` / `chronyc`. |
 | ffmpeg | **RPM Fusion free** — `packages/rpmfusion-extra.txt` + `./scripts/01-fetch-offline-content.sh` |
 | gstreamer1-plugins-base/good | RHEL AppStream — `packages/recommended.txt` |
@@ -43,7 +42,7 @@
 | Ansible (>= 2.9) | **`ansible-core`** AppStream (2.12+) in `recommended.txt`; **`ansible`** (collections) EPEL in `epel-extra.txt` — both auto-installed |
 | RKE2 server/agent | **Mirrored** from `rpm.rancher.io` → `out/offline-repo/RKE2/` (`packages/rke2-extra.txt`), pinned by `RKE2_VERSION` (default `v1.34.11+rke2r1`); **not** auto-installed — `sudo dnf install rke2-server` |
 
-**Staging vs install:** `01-fetch-offline-content.sh` mirrors BaseOS/AppStream/CRB, stages EPEL list, and stages RPM Fusion list into `out/offline-repo/RPMFusion/`. Target install reads lists via `airgap-setup-2-install.sh`.
+**Staging vs install:** `01-fetch-offline-content.sh` mirrors BaseOS/AppStream/CRB, stages EPEL (`EPEL/`), RPM Fusion (`RPMFusion/`), RKE2 (`RKE2/`), and Python wheels (`python-wheels/`). Target install reads the auto-install lists via `airgap-setup-2-install.sh`.
 
 **Default software lists** (RPM + Python names only): `docs/INSTALLED-SOFTWARE-MANIFEST.md`  
 (`./scripts/lib/generate-installed-manifest.sh`).
@@ -52,13 +51,13 @@ See `docs/ADDING-PACKAGES.md` for how to add more packages and re-sync.
 
 ## Desktop group
 
-Kickstart uses environment group:
+In `KS_INSTALL_MODE=packages`, Kickstart uses environment group:
 
 ```
 @^graphical-server-environment
 ```
 
-That is the RHEL “Server with GUI” equivalent (GNOME). Alternatives:
+In the default `KS_INSTALL_MODE=liveimg`, `%packages` is empty and `%post` / `airgap-setup-2-install.sh` install the `"Server with GUI"` group from the offline repos (controlled by `KS_WANT_GUI`). Alternatives for `KS_ENV_GROUP` in `packages` mode:
 
 - `@^workstation-product-environment` — fuller workstation
 - `@^server-product-environment` — no GUI
@@ -69,7 +68,7 @@ That is the RHEL “Server with GUI” equivalent (GNOME). Alternatives:
 
 You do **not** need a separate “updates” repo for RHEL 8 the way RHEL 7 had `rhel-7-server-rpms` + optional extras — current streams are rolling within the minor release channel you enable.
 
-## Optional EPEL
+## Required EPEL (targeted)
 
 EPEL is **not** covered by Red Hat subscription repos. Do **not** expect `htop` / `nload` from the RHEL reposync portion of `01-fetch-offline-content.sh` alone (that script also fetches EPEL when run fully).
 

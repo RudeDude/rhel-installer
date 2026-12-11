@@ -1,6 +1,9 @@
 # Target-facing scripts only (installed on the air-gapped system).
 # Build-host pipeline scripts 01-04 are NOT listed here.
-# Consumed by: 02-build-kickstart-iso, 03-prepare-usb, 04-update-usb, install-airgap-helpers.
+# Single source of truth. Build host: lib/common.sh read_target_scripts (02/03/04
+# staging; no fallback, this file must exist). Target: airgap-common.sh
+# airgap_read_target_scripts (install-airgap-helpers, offline-repo-status, ks %post),
+# which holds the only built-in fallback copy, for media that predate this file.
 # airgap-common.sh is a sourced library (not run directly); must ship with the helpers.
 airgap-common.sh
 authorize-offline-usb.sh

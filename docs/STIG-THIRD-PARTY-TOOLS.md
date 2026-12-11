@@ -6,16 +6,16 @@ trusted. Tools installed by tarball, self-extractors, or scripts under `$HOME`
 often are **not** — for example Hauler writing helpers under `~/.hauler`.
 
 This guide is for air-gapped operators who install **kubectl, helm, helmfile,
-k9s, hauler, crane, kustomize**, RKE2 bits, etc. outside the RHEL installer RPM
-lists.
+k9s, hauler, crane, kustomize**, or non-RPM RKE2 tarballs/binaries outside `dnf`.
 
 > Tools in `packages/binary-tools.txt` are installed and trusted automatically by
 > `install-binary-tools.sh` (`/etc/fapolicyd/trust.d/airgap-binary-tools`, rebuilt on
 > every run). The manual steps below are for tools not in that list, and for files a
 > tool extracts at runtime (e.g. Hauler under `~/.hauler`).
 
-Related: container-related **RPMs** that are on the offline mirror but not
-auto-installed are listed in `packages/available-manual.txt`.
+Related:
+- Container-related **RPMs** on the offline mirror (not auto-installed): `packages/available-manual.txt`.
+- **RKE2 RPMs** (`rke2-server`, `rke2-agent`) are mirrored locally under `/var/lib/offline-repos/RKE2/` (`packages/rke2-extra.txt`); when installed via `sudo dnf install rke2-server`, they are RPM-tracked and trusted by `fapolicyd` without manual trust rules.
 
 ---
 

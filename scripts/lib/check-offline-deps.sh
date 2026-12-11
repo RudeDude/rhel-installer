@@ -11,23 +11,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-if [[ "$REPO_DIR" != /* ]]; then REPO_DIR="$ROOT/${REPO_DIR#./}"; fi
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 INCLUDE_RECOMMENDED="${INCLUDE_RECOMMENDED:-yes}"
 CHECK_GUI_GROUP="${CHECK_GUI_GROUP:-0}"
 
 mapfile -t RHEL_PKGS < <({
   read_pkg_list "$ROOT/packages/required.txt"
-  if [[ "$INCLUDE_RECOMMENDED" == "yes" ]]; then
+  if [[ "${INCLUDE_RECOMMENDED,,}" == "yes" || "$INCLUDE_RECOMMENDED" == "1" ]]; then
     read_pkg_list "$ROOT/packages/recommended.txt"
   fi
 } | sort -u)
@@ -38,8 +29,13 @@ mapfile -t FUSION_PKGS < <(read_pkg_list "$ROOT/packages/rpmfusion-extra.txt" | 
 mapfile -t MANUAL_PKGS < <(read_pkg_list "$ROOT/packages/available-manual.txt" | sort -u)
 
 if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-  echo "Container $CONTAINER_NAME not running. Start with ./scripts/01-fetch-offline-content.sh first." >&2
-  exit 1
+  if [[ "${AIRGAP_CONTAINER_READY:-0}" != "1" ]]; then
+    # shellcheck disable=SC1091
+    source "$(dirname "${BASH_SOURCE[0]}")/ensure-container.sh"
+  else
+    echo "Container $CONTAINER_NAME not running. Start with ./scripts/01-fetch-offline-content.sh first." >&2
+    exit 1
+  fi
 fi
 
 for d in BaseOS AppStream; do
@@ -81,13 +77,16 @@ echo "    Manual-only RHEL (available-manual.txt): ${#MANUAL_PKGS[@]}"
 echo "    RKE2 packages (rke2-extra.txt): ${#RKE2_PKGS[@]} (have_rke2=$HAVE_RKE2)"
 echo
 
-# Pass package lists via files on the bind-mounted /repo
-mkdir -p "$REPO_DIR/.check"
-printf '%s\n' "${RHEL_PKGS[@]}" > "$REPO_DIR/.check/rhel-pkgs.txt"
-printf '%s\n' "${EPEL_PKGS[@]}" > "$REPO_DIR/.check/epel-pkgs.txt"
-printf '%s\n' "${FUSION_PKGS[@]}" > "$REPO_DIR/.check/fusion-pkgs.txt"
-printf '%s\n' "${MANUAL_PKGS[@]}" > "$REPO_DIR/.check/manual-pkgs.txt"
-printf '%s\n' "${RKE2_PKGS[@]}" > "$REPO_DIR/.check/rke2-pkgs.txt"
+# Pass package lists via temporary dir on bind-mounted /repo; always remove on exit
+CHECK_DIR="$REPO_DIR/.check"
+cleanup_check() { rm -rf "$CHECK_DIR"; }
+trap cleanup_check EXIT
+mkdir -p "$CHECK_DIR"
+printf '%s\n' "${RHEL_PKGS[@]}" > "$CHECK_DIR/rhel-pkgs.txt"
+printf '%s\n' "${EPEL_PKGS[@]}" > "$CHECK_DIR/epel-pkgs.txt"
+printf '%s\n' "${FUSION_PKGS[@]}" > "$CHECK_DIR/fusion-pkgs.txt"
+printf '%s\n' "${MANUAL_PKGS[@]}" > "$CHECK_DIR/manual-pkgs.txt"
+printf '%s\n' "${RKE2_PKGS[@]}" > "$CHECK_DIR/rke2-pkgs.txt"
 
 docker exec -u 0 -e HAVE_EPEL="$HAVE_EPEL" -e HAVE_CRB="$HAVE_CRB" -e HAVE_FUSION="$HAVE_FUSION" \
   -e HAVE_RKE2="$HAVE_RKE2" -e CHECK_GUI_GROUP="$CHECK_GUI_GROUP" \
@@ -152,6 +151,15 @@ mapfile -t FUSION_PKGS < <(sed "/^$/d" /repo/.check/fusion-pkgs.txt 2>/dev/null 
 mapfile -t MANUAL_PKGS < <(sed "/^$/d" /repo/.check/manual-pkgs.txt 2>/dev/null || true)
 mapfile -t RKE2_PKGS < <(sed "/^$/d" /repo/.check/rke2-pkgs.txt 2>/dev/null || true)
 
+EN_REPOS="local-baseos,local-appstream"
+[[ "$CRB_EN" -eq 1 ]] && EN_REPOS+=",local-crb"
+[[ "$EPEL_EN" -eq 1 ]] && EN_REPOS+=",local-epel"
+[[ "$FUSION_EN" -eq 1 ]] && EN_REPOS+=",local-rpmfusion"
+[[ "$RKE2_EN" -eq 1 ]] && EN_REPOS+=",local-rke2"
+
+GUI_REPOS="local-baseos,local-appstream"
+[[ "$CRB_EN" -eq 1 ]] && GUI_REPOS+=",local-crb"
+
 check_set() {
   local label="$1"; shift
   echo "---- $label ----"
@@ -164,7 +172,7 @@ check_set() {
   set +e
   dnf --setopt=reposdir=/etc/yum.repos.d/offline-check.d \
       --disablerepo="*" \
-      --enablerepo=local-baseos,local-appstream,local-crb,local-epel,local-rpmfusion,local-rke2 \
+      --enablerepo="$EN_REPOS" \
       install --downloadonly -y --downloaddir="$dl" "$@" 2>&1
   st=$?
   set -e
@@ -177,8 +185,8 @@ check_set() {
   echo "FAIL: $label could not resolve offline (dnf exit $st)" >&2
   echo "      If incorrect checksum / missing RPM under BaseOS/AppStream:" >&2
   echo "        CDN metadata listed RPMs that newest-only reposync never downloaded." >&2
-  echo "        Fix:  ./scripts/rebuild-offline-repodata.sh" >&2
-  echo "        (or re-run ./scripts/01-fetch-offline-content.sh / lib/rebuild-offline-repodata.sh)" >&2
+  echo "        Fix:  ./scripts/lib/rebuild-offline-repodata.sh" >&2
+  echo "        (or re-run ./scripts/01-fetch-offline-content.sh)" >&2
   echo "      Else: re-run ./scripts/01-fetch-offline-content.sh (needs network + subscription)." >&2
   return 1
 }
@@ -200,10 +208,22 @@ fi
 
 if [[ "${CHECK_GUI_GROUP}" == "1" ]]; then
   echo "---- Server with GUI group ----"
+  gui_dl=$(mktemp -d /tmp/offline-gui-dl.XXXXXX)
+  set +e
   dnf --setopt=reposdir=/etc/yum.repos.d/offline-check.d \
       --disablerepo="*" \
-      --enablerepo=local-baseos,local-appstream,local-crb \
-      groupinstall --assumeno -y "Server with GUI" 2>&1 || rc=1
+      --enablerepo="$GUI_REPOS" \
+      groupinstall --downloadonly -y --downloaddir="$gui_dl" "Server with GUI" 2>&1
+  gui_st=$?
+  set -e
+  gui_n=$(find "$gui_dl" -name "*.rpm" 2>/dev/null | wc -l)
+  rm -rf "$gui_dl"
+  if [[ $gui_st -eq 0 ]]; then
+    echo "OK: Server with GUI resolves offline (would download $gui_n rpms)"
+  else
+    echo "FAIL: Server with GUI could not resolve offline (dnf exit $gui_st)" >&2
+    rc=1
+  fi
 fi
 
 exit $rc

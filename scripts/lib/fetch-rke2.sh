@@ -15,25 +15,16 @@ cd "$ROOT"
 LIB="$ROOT/scripts/lib"
 # shellcheck source=scripts/lib/common.sh
 source "$LIB/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 PKG_FILE="${1:-$ROOT/packages/rke2-extra.txt}"
 RKE2_DIR="$REPO_DIR/RKE2"
 RKE2_MINOR="${RKE2_MINOR:-34}"
 RKE2_VERSION="${RKE2_VERSION:-v1.34.11+rke2r1}"
 LINUX_MAJOR="${LINUX_MAJOR:-8}"
-RKE2_GPGKEY_URL="${RKE2_GPGKEY_URL:-https://rpm.rancher.io/public.key}"
-RKE2_COMMON_URL="${RKE2_COMMON_URL:-https://rpm.rancher.io/rke2/latest/common/centos/${LINUX_MAJOR}/noarch}"
-RKE2_VERSION_URL="${RKE2_VERSION_URL:-https://rpm.rancher.io/rke2/latest/1.${RKE2_MINOR}/centos/${LINUX_MAJOR}/x86_64}"
+RKE2_CHANNEL="${RKE2_CHANNEL:-latest}"
+RKE2_COMMON_URL="${RKE2_COMMON_URL:-https://rpm.rancher.io/rke2/${RKE2_CHANNEL}/common/centos/${LINUX_MAJOR}/noarch}"
+RKE2_VERSION_URL="${RKE2_VERSION_URL:-https://rpm.rancher.io/rke2/${RKE2_CHANNEL}/1.${RKE2_MINOR}/centos/${LINUX_MAJOR}/x86_64}"
 
 if [[ ! -f "$PKG_FILE" ]]; then
   echo "Package list not found: $PKG_FILE" >&2
@@ -86,16 +77,17 @@ pkg_args="${PKGS[*]}"
 docker exec -u 0 \
   -e "RKE2_COMMON_URL=${RKE2_COMMON_URL}" \
   -e "RKE2_VERSION_URL=${RKE2_VERSION_URL}" \
-  -e "RKE2_GPGKEY_URL=${RKE2_GPGKEY_URL}" \
   -e "RKE2_MINOR=${RKE2_MINOR}" \
   -e "LINUX_MAJOR=${LINUX_MAJOR}" \
   -e "PKG_ARGS=${pkg_args}" \
-  -e "RKE2_RPM_VER=${RKE2_RPM_VER}" \
-  "$CONTAINER_NAME" bash -lc '
+  "$CONTAINER_NAME" bash -lc "$(declare -f stage_closure)"'
   set -euo pipefail
+  repo_tmp="/etc/yum.repos.d/rancher-rke2-airgap-fetch.repo"
+  cleanup() { rm -f "$repo_tmp"; rm -rf /repo/RKE2/Packages.staging; }
+  trap cleanup EXIT
 
-  # Temporary repo definition for download only (not left as system default long-term)
-  cat > /etc/yum.repos.d/rancher-rke2-airgap-fetch.repo <<EOF
+  # Temporary repo definition for download only (removed on exit)
+  cat > "$repo_tmp" <<EOF
 [rancher-rke2-common-latest]
 name=Rancher RKE2 Common Latest
 baseurl=${RKE2_COMMON_URL}
@@ -111,46 +103,16 @@ gpgcheck=0
 repo_gpgcheck=0
 EOF
 
-  mkdir -p /repo/RKE2/Packages
-  cd /repo/RKE2/Packages
-  # Resolve deps against RHEL offline-capable repos + Rancher (deps may come from BaseOS/AppStream)
-  dnf -y download --resolve --alldeps \
-    --setopt=reposdir=/etc/yum.repos.d \
-    --enablerepo=rancher-rke2-common-latest \
-    --enablerepo=rancher-rke2-1-${RKE2_MINOR}-latest \
-    ${PKG_ARGS}
-
-  # Inside host single-quoted bash -lc: use \; (not \\;) so find still gets a terminator
-  find /repo/RKE2 -name "*.rpm" -type f ! -path "/repo/RKE2/Packages/*" \
-    -exec mv -n {} /repo/RKE2/Packages/ \; 2>/dev/null || true
-
-  # Pinned: drop rke2-server/agent/common RPMs of any other version (from earlier runs), so
-  # `dnf install rke2-server` on the target can only resolve the pinned release.
-  if [[ -n "${RKE2_RPM_VER}" ]]; then
-    for rpm in /repo/RKE2/Packages/rke2-{server,agent,common}-*.rpm; do
-      [[ -f "$rpm" ]] || continue
-      case "$(basename "$rpm")" in
-        rke2-*-"${RKE2_RPM_VER}"-*) ;;
-        *) echo "  remove non-pinned $(basename "$rpm")"; rm -f "$rpm" ;;
-      esac
-    done
-  fi
-
-  # Keep RKE2-unique packages; drop pure RHEL duplicates already on media
-  pruned=0
-  for rpm in /repo/RKE2/Packages/*.rpm; do
-    [[ -f "$rpm" ]] || continue
-    base=$(basename "$rpm")
-    case "$base" in
-      rke2-*) continue ;;
-    esac
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL \
-         -name "$base" 2>/dev/null | grep -q .; then
-      rm -f "$rpm"
-      pruned=$((pruned+1))
-    fi
-  done
-  echo "  pruned $pruned non-rke2 RPMs already in RHEL/EPEL trees"
+  # exact: nothing dedupes against RKE2, so only the resolved versions stay. With
+  # RKE2_VERSION pinned that is the pinned rke2-server/agent/common release, so
+  # `dnf install rke2-server` on the target cannot pick up another one.
+  # Deps may come from BaseOS/AppStream/EPEL; those already on the media are skipped.
+  # shellcheck disable=SC2086
+  stage_closure /repo/RKE2 exact "/repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL" \
+    -- --setopt=reposdir=/etc/yum.repos.d \
+       --enablerepo=rancher-rke2-common-latest \
+       --enablerepo=rancher-rke2-1-${RKE2_MINOR}-latest \
+    -- ${PKG_ARGS}
 
   createrepo_c /repo/RKE2
   echo "RKE2: $(du -sh /repo/RKE2 | cut -f1)  rpms=$(find /repo/RKE2/Packages -name "*.rpm" | wc -l)"
@@ -161,9 +123,6 @@ EOF
       echo "  WARN: no rpm matching $p" >&2
     fi
   done
-
-  # Remove temporary fetch repo so it is not confused with production offline repos
-  rm -f /etc/yum.repos.d/rancher-rke2-airgap-fetch.repo
 '
 
 {

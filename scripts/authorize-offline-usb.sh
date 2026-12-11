@@ -22,6 +22,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 log() { echo "==> $*"; }
+LABEL="${USB_REPO_LABEL:-RHEL8OFFLINE}"
 
 log "USB authorize for offline media / keyboard / mouse / storage"
 
@@ -38,8 +39,13 @@ if systemctl list-unit-files usbguard.service >/dev/null 2>&1 || \
   systemctl disable usbguard-dbus.service 2>/dev/null || true
   # Do not mask by default so admins can re-enable; write permissive policy if re-enabled
   mkdir -p /etc/usbguard /etc/usbguard/rules.d
-  if [[ -f /etc/usbguard/rules.conf && ! -f /etc/usbguard/rules.conf.bak-airgap ]]; then
-    cp -a /etc/usbguard/rules.conf /etc/usbguard/rules.conf.bak-airgap
+  if [[ ! -f /etc/usbguard/rules.conf.bak-airgap ]]; then
+    if [[ -f /etc/usbguard/rules.conf ]] && ! grep -q '^# --- air-gap allows (authorize-offline-usb.sh) ---$' /etc/usbguard/rules.conf 2>/dev/null; then
+      cp -a /etc/usbguard/rules.conf /etc/usbguard/rules.conf.bak-airgap
+    else
+      : > /etc/usbguard/rules.conf.bak-airgap
+      chmod 0600 /etc/usbguard/rules.conf.bak-airgap
+    fi
   fi
   cat > /etc/usbguard/rules.d/10-airgap-allow-hid-storage.conf <<'EOF'
 # Air-gap offline media + console input (authorize-offline-usb.sh)
@@ -56,8 +62,7 @@ EOF
     echo "allow with-interface equals { 08:*:* }"
     echo "allow with-interface equals { 09:*:* }"
     echo "# --- end air-gap ---"
-    [[ -f /etc/usbguard/rules.conf.bak-airgap ]] && cat /etc/usbguard/rules.conf.bak-airgap
-    [[ -f /etc/usbguard/rules.conf && ! -f /etc/usbguard/rules.conf.bak-airgap ]] && cat /etc/usbguard/rules.conf
+    [[ -s /etc/usbguard/rules.conf.bak-airgap ]] && cat /etc/usbguard/rules.conf.bak-airgap
   } > /etc/usbguard/rules.conf.new
   mv /etc/usbguard/rules.conf.new /etc/usbguard/rules.conf
   chmod 0600 /etc/usbguard/rules.conf
@@ -89,19 +94,36 @@ done
 # ---------------------------------------------------------------------------
 # 3) STIG modprobe install-hooks that block usb-storage / usbhid
 # ---------------------------------------------------------------------------
-for f in /etc/modprobe.d/* /lib/modprobe.d/*; do
+MODPROBE_BLOCK_RE='^\s*(install\s+(usb-storage|usb_storage|usbhid)\s+/bin/(true|false)|blacklist\s+(usb-storage|usb_storage|usbhid)\b)'
+comment_modprobe_blocks() {
+  local f="$1"
+  sed -i -E \
+    -e 's/^(\s*install\s+usb-storage\s+\/bin\/(true|false))/# airgap: \1/' \
+    -e 's/^(\s*install\s+usb_storage\s+\/bin\/(true|false))/# airgap: \1/' \
+    -e 's/^(\s*install\s+usbhid\s+\/bin\/(true|false))/# airgap: \1/' \
+    -e 's/^(\s*blacklist\s+usb-storage\b)/# airgap: \1/' \
+    -e 's/^(\s*blacklist\s+usb_storage\b)/# airgap: \1/' \
+    -e 's/^(\s*blacklist\s+usbhid\b)/# airgap: \1/' \
+    "$f" 2>/dev/null || true
+}
+
+for f in /etc/modprobe.d/*.conf; do
   [[ -f "$f" ]] || continue
-  if grep -Eqi '^\s*(install\s+usb-storage|install\s+usbhid|blacklist\s+usb)' "$f" 2>/dev/null; then
-    if grep -Eqi '^\s*install\s+usb-storage\s+/bin/(true|false)|^\s*install\s+usbhid\s+/bin/(true|false)|^\s*blacklist\s+usb' "$f" 2>/dev/null; then
-      log "Commenting USB blocks in $f"
-      cp -a "$f" "${f}.bak-airgap-$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
-      sed -i -E \
-        -e 's/^(\s*install\s+usb-storage\s+\/bin\/(true|false))/\# airgap: \1/' \
-        -e 's/^(\s*install\s+usbhid\s+\/bin\/(true|false))/\# airgap: \1/' \
-        -e 's/^(\s*blacklist\s+usb-storage)/\# airgap: \1/' \
-        -e 's/^(\s*blacklist\s+usb_storage)/\# airgap: \1/' \
-        -e 's/^(\s*blacklist\s+usbhid)/\# airgap: \1/' \
-        "$f" 2>/dev/null || true
+  if grep -Eqi "$MODPROBE_BLOCK_RE" "$f" 2>/dev/null; then
+    log "Commenting USB blocks in $f"
+    [[ -f "${f}.bak-airgap" ]] || cp -a "$f" "${f}.bak-airgap" 2>/dev/null || true
+    comment_modprobe_blocks "$f"
+  fi
+done
+# Do not mutate RPM-owned /lib/modprobe.d/* directly; shadow in /etc/modprobe.d/ instead
+for f in /lib/modprobe.d/*.conf; do
+  [[ -f "$f" ]] || continue
+  if grep -Eqi "$MODPROBE_BLOCK_RE" "$f" 2>/dev/null; then
+    override="/etc/modprobe.d/$(basename "$f")"
+    if [[ ! -f "$override" ]]; then
+      log "Shadowing vendor USB block $f -> $override"
+      cp -a "$f" "$override"
+      comment_modprobe_blocks "$override"
     fi
   fi
 done
@@ -132,17 +154,17 @@ ls -l /dev/input/by-id/ 2>/dev/null | head -20 || true
 log "Block devices:"
 lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL 2>/dev/null || true
 echo
-if blkid -L RHEL8OFFLINE >/dev/null 2>&1; then
-  log "Found LABEL=RHEL8OFFLINE at $(blkid -L RHEL8OFFLINE)"
+if blkid -L "$LABEL" >/dev/null 2>&1; then
+  log "Found LABEL=$LABEL at $(blkid -L "$LABEL")"
 else
-  log "LABEL=RHEL8OFFLINE not visible — re-seat USB if needed"
+  log "LABEL=$LABEL not visible — re-seat USB if needed"
   dmesg 2>/dev/null | tail -n 20 | grep -iE 'usb|authoriz|storage|hid' || true
 fi
 
 echo
 echo "Done."
 echo "  USBGuard: stopped/disabled (permissive rules kept for optional re-enable)"
-echo "  Mount:  sudo mkdir -p /mnt/rhel8offline && sudo mount -L RHEL8OFFLINE /mnt/rhel8offline"
+echo "  Mount:  sudo mkdir -p /mnt/rhel8offline && sudo mount -L $LABEL /mnt/rhel8offline"
 echo "  Then:   sudo bash /mnt/rhel8offline/scripts/airgap-setup-1-copy-mirror.sh   # STEP 1 of 2"
 echo "          sudo umount /mnt/rhel8offline  # unplug USB"
 echo "          sudo airgap-setup-2-install.sh                                      # STEP 2 of 2"
