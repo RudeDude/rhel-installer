@@ -25,8 +25,10 @@ source "$LIB/common.sh"
 load_config_env "$ROOT"
 
 SKIP_REPOSYNC=0
-SKIP_EPEL=0
-SKIP_RPMFUSION=0
+# config.env may set these; --skip-* flags below can only turn them on.
+# The merged value is exported so ensure-container.sh keeps it.
+SKIP_EPEL="${SKIP_EPEL:-0}"
+SKIP_RPMFUSION="${SKIP_RPMFUSION:-0}"
 SKIP_RKE2=0
 SKIP_WHEELS=0
 SKIP_CHECK=0

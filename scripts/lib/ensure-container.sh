@@ -15,8 +15,9 @@ set -euo pipefail
 _ENSURE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$_ENSURE_ROOT"
 
-# Preserve caller-provided skip flags (e.g. CLI options from 01-fetch-offline-content.sh)
-# so sourcing config.env cannot overwrite them.
+# Keep skip flags the caller already resolved so re-sourcing config.env cannot
+# undo them. 01-fetch-offline-content.sh merges config.env with its --skip-*
+# flags before exporting; a standalone run leaves them unset and uses config.env.
 _CALLER_SKIP_EPEL="${SKIP_EPEL:-}"
 _CALLER_SKIP_RPMFUSION="${SKIP_RPMFUSION:-}"
 
