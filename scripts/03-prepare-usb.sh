@@ -128,13 +128,17 @@ preflight() {
     return 1
   fi
 
-  # Never operate on the disk that backs / (including LVM / dm-crypt parents)
-  local root_src dev_base
-  root_src="$(findmnt -n -o SOURCE / || true)"
-  dev_base="$(basename "$DEVICE")"
+  # Never operate on the disk that backs / (including LVM / dm-crypt parents).
+  # findmnt -v drops a btrfs "[/subvol]" suffix; readlink resolves /dev/disk/by-id
+  # links. lsblk needs list mode (-l): its default tree output prefixes every
+  # ancestor with "└─", so an exact-line match on the disk name would never hit.
+  local root_src dev_path dev_base
+  root_src="$(findmnt -nv -o SOURCE / || true)"
+  dev_path="$(readlink -f "$DEVICE")"
+  dev_base="$(basename "$dev_path")"
   if [[ -n "$root_src" ]] && {
-       [[ "$root_src" == "$DEVICE"* ]] || \
-       lsblk -sn -o NAME "$root_src" 2>/dev/null | grep -qx "$dev_base"
+       [[ "$root_src" == "$dev_path"* ]] || \
+       lsblk -lsn -o NAME "$root_src" 2>/dev/null | grep -qx "$dev_base"
      }; then
     echo "ERROR: $DEVICE appears to back root filesystem ($root_src). Aborting." >&2
     return 1
