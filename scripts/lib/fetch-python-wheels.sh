@@ -163,9 +163,16 @@ if [[ "${INCLUDE_BOOTSTRAP,,}" == "yes" || "${INCLUDE_BOOTSTRAP}" == "1" ]]; the
   echo
   echo "==> Also staging pip / setuptools / wheel (bootstrap helpers, with their deps)"
   set +e
-  # Host-default tags — still WITH deps (no --no-deps)
-  # shellcheck disable=SC2086
-  $PIP_CMD download -d "$WHEEL_DIR" --prefer-binary pip setuptools wheel
+  if [[ -n "${TARGET_PY}" ]]; then
+    # Match target Python ABI first, falling back to host defaults
+    # shellcheck disable=SC2086
+    $PIP_CMD download -d "$WHEEL_DIR" --prefer-binary --only-binary=:all: \
+      --python-version "${TARGET_PY}" pip setuptools wheel || \
+      $PIP_CMD download -d "$WHEEL_DIR" --prefer-binary pip setuptools wheel
+  else
+    # shellcheck disable=SC2086
+    $PIP_CMD download -d "$WHEEL_DIR" --prefer-binary pip setuptools wheel
+  fi
   set -e
 fi
 
@@ -181,7 +188,7 @@ fi
 {
   echo "# Generated $(date -Is) — offline wheel inventory"
   echo "# Install with: python3.11 -m pip install --no-index --find-links=. -r requirements.txt"
-  find "$WHEEL_DIR" -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' \) -printf '%f\n' | sort
+  find "$WHEEL_DIR" -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' -o -name '*.zip' \) -printf '%f\n' | sort
 } > "$WHEEL_DIR/WHEEL-INVENTORY.txt"
 
 # Pick a Python that matches TARGET_PY tags (e.g. 311 -> python3.11).
@@ -222,10 +229,10 @@ inventory_covers_requirements() {
     name="${name%%!*}"
     name="${name%%~*}"
     name="$(echo "$name" | tr '[:upper:]' '[:lower:]')"
-    alt="${name//-/_}"
+    alt="${name//[-.]/_}"
     if find "$WHEEL_DIR" -maxdepth 1 -type f \( \
-         -iname "${name}-*.whl" -o -iname "${name}-*.tar.gz" -o \
-         -iname "${alt}-*.whl" -o -iname "${alt}-*.tar.gz" \
+         -iname "${name}-*.whl" -o -iname "${name}-*.tar.gz" -o -iname "${name}-*.zip" -o \
+         -iname "${alt}-*.whl" -o -iname "${alt}-*.tar.gz" -o -iname "${alt}-*.zip" \
        \) 2>/dev/null | grep -q .; then
       echo "  OK inventory: $name"
       ok=$((ok + 1))
@@ -281,28 +288,30 @@ verify_offline() {
     return 1
   fi
 
+  local dry_out
+  dry_out=$(mktemp /tmp/pywheel-dryrun.XXXXXX)
   set +e
   # Quiet pip unless it fails (still show failure output)
   if "$venv/bin/pip" install --no-index --find-links="$WHEEL_DIR" \
-      -r "$WHEEL_DIR/requirements.txt" --dry-run >/tmp/pywheel-dryrun.out 2>&1; then
+      -r "$WHEEL_DIR/requirements.txt" --dry-run >"$dry_out" 2>&1; then
     dry_st=0
   else
     dry_st=$?
   fi
   if [[ $dry_st -eq 0 ]]; then
     echo "OK: pip install --dry-run --no-index in $py_verify venv succeeded (deps complete)"
-    rm -rf "$venv" /tmp/pywheel-dryrun.out
+    rm -rf "$venv" "$dry_out"
     set -e
     return 0
   fi
 
   echo "NOTE: dry-run failed; trying full offline venv install"
-  cat /tmp/pywheel-dryrun.out 2>/dev/null || true
+  cat "$dry_out" 2>/dev/null || true
   "$venv/bin/pip" install --no-index --find-links="$WHEEL_DIR" pip setuptools wheel >/dev/null 2>&1
   "$venv/bin/pip" install --no-index --find-links="$WHEEL_DIR" -r "$WHEEL_DIR/requirements.txt"
   v_st=$?
   set -e
-  rm -rf "$venv" /tmp/pywheel-dryrun.out
+  rm -rf "$venv" "$dry_out"
   if [[ $v_st -eq 0 ]]; then
     echo "OK: offline venv install succeeded (full dependency closure present)"
     return 0
@@ -323,20 +332,21 @@ Source list: $(basename "$PKG_FILE")
 Dependency mode: FULL (pip download without --no-deps)
 Artifacts: $ARTIFACTS files (see WHEEL-INVENTORY.txt)
 
-On the installed system (USB mounted at e.g. /mnt/rhel8offline):
+On the installed system (after Step 1 copies the mirror to /var/lib/offline-repos):
 
   # Prefer Python 3.11+ (RHEL 8 AppStream); base python3 is often 3.6 (too old for modern pipx)
   sudo dnf install python3.11 python3.11-pip
   python3.11 -m pip install --no-index \\
-    --find-links=/mnt/rhel8offline/python-wheels \\
-    -r /mnt/rhel8offline/python-wheels/requirements.txt
+    --find-links=/var/lib/offline-repos/python-wheels \\
+    -r /var/lib/offline-repos/python-wheels/requirements.txt
+  # (Or use /mnt/rhel8offline/python-wheels if installing directly from mounted USB)
 
   python3.11 -m pipx ensurepath   # after pipx is installed
 
 Rebuild/update on a connected host:
   edit packages/python-extra.txt
   ./scripts/01-fetch-offline-content.sh
-  # then re-run ./scripts/03-prepare-usb.sh (or rsync python-wheels/ onto the USB)
+  sudo ./scripts/04-update-usb.sh --repos --device /dev/sdX
 EOF
 
 echo
