@@ -33,8 +33,9 @@ if [[ ! -f "$LIST" ]]; then
   exit 1
 fi
 
-mapfile -t LINES < <(read_pkg_list "$LIST")
-if [[ ${#LINES[@]} -eq 0 ]]; then
+# Not LINES: bash 5 overwrites that with the terminal height (checkwinsize).
+mapfile -t TOOL_LINES < <(read_pkg_list "$LIST")
+if [[ ${#TOOL_LINES[@]} -eq 0 ]]; then
   echo "No tools listed in $LIST" >&2
   exit 1
 fi
@@ -42,7 +43,7 @@ fi
 # Validate the whole list before downloading anything
 declare -A SEEN=()
 bad=0
-for line in "${LINES[@]}"; do
+for line in "${TOOL_LINES[@]}"; do
   read -r name version kind sha url member extra <<<"$line"
   if [[ -z "${url:-}" || -n "${extra:-}" ]]; then
     echo "ERROR: expected 5-6 columns (name version kind sha256 url [member]): $line" >&2
@@ -97,7 +98,7 @@ record_failure() {  # <name version> <reason> <url>
   echo "FAILED (details at the end)"
 }
 
-for line in "${LINES[@]}"; do
+for line in "${TOOL_LINES[@]}"; do
   read -r name version kind sha url _ <<<"$line"
   asset="${name}-${version}-${url##*/}"
   dest="$FILES/$asset"
@@ -130,7 +131,7 @@ if [[ ${#FAILED_TOOL[@]} -gt 0 ]]; then
   rm -f "$OUT/SHA256SUMS.tmp"
   {
     echo
-    echo "ERROR: ${#FAILED_TOOL[@]} of ${#LINES[@]} binary tools failed:"
+    echo "ERROR: ${#FAILED_TOOL[@]} of ${#TOOL_LINES[@]} binary tools failed:"
     for i in "${!FAILED_TOOL[@]}"; do
       echo "  ${FAILED_TOOL[$i]}: ${FAILED_REASON[$i]}"
       echo "    ${FAILED_URL[$i]}"
@@ -157,11 +158,11 @@ cp -f "$LIST" "$OUT/binary-tools.txt"
   echo "Binary tools offline inventory — $(date -Is)"
   echo "List: ${LIST#"$ROOT"/}"
   echo
-  for line in "${LINES[@]}"; do
+  for line in "${TOOL_LINES[@]}"; do
     read -r name version kind _ url _ <<<"$line"
     printf '%-12s %-10s %-12s %s\n' "$name" "$version" "$kind" "$url"
   done
 } > "$OUT/INVENTORY.txt"
 
-echo "Binary tools: $(du -sh "$OUT" | cut -f1)  tools=${#LINES[@]}  -> $OUT"
+echo "Binary tools: $(du -sh "$OUT" | cut -f1)  tools=${#TOOL_LINES[@]}  -> $OUT"
 echo "  On target: airgap-setup-2-install.sh runs install-binary-tools.sh"
