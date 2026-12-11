@@ -43,8 +43,9 @@ GRUB_DISABLE_RECOVERY="true"
 EOF
 fi
 
-cp -a "$DEFAULTS" "${DEFAULTS}.bak-airgap-$(date +%Y%m%d%H%M%S)" 2>/dev/null || \
+if [[ ! -f "${DEFAULTS}.bak-airgap" ]]; then
   cp -a "$DEFAULTS" "${DEFAULTS}.bak-airgap" 2>/dev/null || true
+fi
 
 set_kv() {
   local key="$1" val="$2" file="$3"
@@ -82,14 +83,16 @@ echo "    $(grep -E '^GRUB_TIMEOUT=|^GRUB_RECORDFAIL_TIMEOUT=|^GRUB_TIMEOUT_STYL
 
 regen_one() {
   local out="$1"
-  local dir
+  local dir errf
   dir="$(dirname "$out")"
-  [[ -d "$dir" ]] || return 0
+  [[ -d "$dir" ]] || return 1
+  errf="$(mktemp /tmp/airgap-grub-mkconfig.XXXXXX)"
   echo "==> grub2-mkconfig -> $out"
-  if grub2-mkconfig -o "$out" 2>/tmp/airgap-grub-mkconfig.err; then
+  if grub2-mkconfig -o "$out" 2>"$errf"; then
+    rm -f "$errf"
     # Ensure generated cfg has a positive timeout (mkconfig should, but belt-and-suspenders)
-    if grep -qE 'set timeout=-1' "$out" 2>/dev/null; then
-      sed -i -E "s/set timeout=-1/set timeout=${TIMEOUT}/g" "$out"
+    if grep -qE 'set timeout=-1|set timeout=0-1' "$out" 2>/dev/null; then
+      sed -i -E "s/set timeout=(0)?-1/set timeout=${TIMEOUT}/g" "$out"
       echo "    patched set timeout=-1 -> ${TIMEOUT} in $out"
     fi
     if grep -qE 'set timeout_style=' "$out" 2>/dev/null; then
@@ -98,7 +101,8 @@ regen_one() {
     return 0
   fi
   echo "WARN: grub2-mkconfig failed for $out" >&2
-  cat /tmp/airgap-grub-mkconfig.err 2>/dev/null | tail -20 >&2 || true
+  cat "$errf" 2>/dev/null | tail -20 >&2 || true
+  rm -f "$errf"
   return 1
 }
 
@@ -115,7 +119,7 @@ fi
 # Last resort: patch any existing grub.cfg that still says timeout=-1
 for cfg in /boot/grub2/grub.cfg /boot/efi/EFI/redhat/grub.cfg; do
   if [[ -f "$cfg" ]] && grep -qE 'set timeout=-1|set timeout=0-1' "$cfg" 2>/dev/null; then
-    sed -i -E "s/set timeout=-1/set timeout=${TIMEOUT}/g" "$cfg"
+    sed -i -E "s/set timeout=(0)?-1/set timeout=${TIMEOUT}/g" "$cfg"
     echo "==> Patched timeout=-1 in $cfg"
     ok=1
   fi
