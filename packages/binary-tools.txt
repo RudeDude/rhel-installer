@@ -1,0 +1,31 @@
+# Third-party CLI tools with no RHEL/EPEL RPM: pinned upstream release assets (linux amd64).
+# Fetched by scripts/lib/fetch-binary-tools.sh, installed by scripts/install-binary-tools.sh.
+# Docs: docs/ADDING-PACKAGES.md §C2
+#
+# Columns: name  version  kind(bin|tar.gz|zip|helm-plugin)  sha256  url  [member-inside-archive]
+# sha256 is the project's published checksum for that exact asset.
+# Do not list tools installed by RPM (e.g. jq).
+
+# name     version  kind         sha256                                                            url
+helmfile   1.4.5    tar.gz       db08fed343a38b8c81c76da441be13731739124633a2af802f6bc642bc45d821  https://github.com/helmfile/helmfile/releases/download/v1.4.5/helmfile_1.4.5_linux_amd64.tar.gz
+helm       3.18.4   tar.gz       f8180838c23d7c7d797b208861fecb591d9ce1690d8704ed1e4cb8e2add966c1  https://get.helm.sh/helm-v3.18.4-linux-amd64.tar.gz
+# helm-diff: required by helmfile diff/apply/sync.
+helm-diff  3.15.4   helm-plugin  c4d1832117e9ae93062f54857c834eb7d2edba670b3e07658fd8edf021e3c318  https://github.com/databus23/helm-diff/releases/download/v3.15.4/helm-diff-linux-amd64.tgz
+kubectl    1.33.5   bin          6a12d6c39e4a611a3687ee24d8c733961bb4bae1ae975f5204400c0a6930c6fc  https://dl.k8s.io/release/v1.33.5/bin/linux/amd64/kubectl
+kustomize  5.4.3    tar.gz       3669470b454d865c8184d6bce78df05e977c9aea31c30df3c669317d43bcc7a7  https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz
+hauler     2.0.2    tar.gz       d96ac67cac3c9e4fc2d24c8347fba956b2a165a2237318cc2564e44bbaabc4c3  https://github.com/hauler-dev/hauler/releases/download/v2.0.2/hauler_2.0.2_linux_amd64.tar.gz
+# crane: archive also holds gcrane/krane; only crane is installed.
+crane      0.20.6   tar.gz       c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127  https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz
+kind       0.30.0   bin          517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64
+yq         4.48.1   bin          99df6047f5b577a9d25f969f7c3823ada3488de2e2115b30a0abb10d9324fd9f  https://github.com/mikefarah/yq/releases/download/v4.48.1/yq_linux_amd64
+k9s        0.51.0   tar.gz       c3752ad51a5a4015a113819c4eeb6e55a4d0e4b8e652494797532f6fc8161dd7  https://github.com/derailed/k9s/releases/download/v0.51.0/k9s_Linux_amd64.tar.gz
+sops       3.9.0    bin          0d65660fbe785647ff4f1764d7f69edf598f79d6d79ebbef4a501909b6ff6b82  https://github.com/getsops/sops/releases/download/v3.9.0/sops-v3.9.0.linux.amd64
+vendir     0.45.2   bin          ecd053b031fdebfe0486b263a7071320b033f60b6d9e6c6b74ad681f2d7068b5  https://github.com/carvel-dev/vendir/releases/download/v0.45.2/vendir-linux-amd64
+syft       1.36.0   tar.gz       0d196c884396f17f9627611f96d02d2b30f184e7ba6db244fcf02fc9446b4424  https://github.com/anchore/syft/releases/download/v1.36.0/syft_1.36.0_linux_amd64.tar.gz
+grype      0.102.0  tar.gz       977495a7e04a964189edbfad45974d00ecc202ae001d43a828b2edaf90d8a1f1  https://github.com/anchore/grype/releases/download/v0.102.0/grype_0.102.0_linux_amd64.tar.gz
+trivy      0.72.0   tar.gz       bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea  https://github.com/aquasecurity/trivy/releases/download/v0.72.0/trivy_0.72.0_Linux-64bit.tar.gz
+# logcli: zip member is logcli-linux-amd64 (6th column).
+logcli     3.1.1    zip          8ace9537b16f602858746df02e3d9a9eab97463ed75c63f33c938213a593a150  https://github.com/grafana/loki/releases/download/v3.1.1/logcli-linux-amd64.zip  logcli-linux-amd64
+# zellij (musl static): sha256 is GitHub's asset digest for the tarball; the project's own
+# .sha256sum covers only the extracted binary.
+zellij     0.43.1   tar.gz       541d98efef5558293ef85ad9acd29e4d920b6e881513b9e77255d8207020d75a  https://github.com/zellij-org/zellij/releases/download/v0.43.1/zellij-x86_64-unknown-linux-musl.tar.gz

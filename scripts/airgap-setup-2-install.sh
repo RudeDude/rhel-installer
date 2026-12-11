@@ -9,7 +9,7 @@
 #   # or: sudo /usr/local/sbin/airgap-setup-2-install.sh
 #   # or: sudo bash /var/lib/offline-repos/scripts/airgap-setup-2-install.sh
 #
-# Installs packages, EPEL extras, Python wheels, GUI from LOCAL_REPO_ROOT only.
+# Installs packages, EPEL extras, Python wheels, binary CLI tools, GUI from LOCAL_REPO_ROOT only.
 #
 # Env:
 #   LOCAL_REPO_ROOT      default /var/lib/offline-repos
@@ -192,6 +192,21 @@ if [[ ${#PY_PKGS[@]} -gt 0 || -f "$WHEEL_DIR/requirements.txt" ]]; then
   fi
 else
   log "No Python packages listed in python-extra.txt — skipping wheel install"
+fi
+
+BINTOOLS_DIR="${LOCAL_REPO_ROOT}/binary-tools"
+mapfile -t BINTOOLS < <(pkg_file_to_array "$(find_pkg_list binary-tools.txt || true)")
+if [[ -f "$BINTOOLS_DIR/binary-tools.txt" ]]; then
+  log "Installing third-party CLI tools (kubectl, helm, helm-diff, …) from $BINTOOLS_DIR"
+  if [[ -x /usr/local/sbin/install-binary-tools.sh ]]; then
+    /usr/local/sbin/install-binary-tools.sh "$BINTOOLS_DIR"
+  else
+    bash "$LOCAL_REPO_ROOT/scripts/install-binary-tools.sh" "$BINTOOLS_DIR"
+  fi
+elif [[ ${#BINTOOLS[@]} -gt 0 ]]; then
+  echo "ERROR: binary tools listed but $BINTOOLS_DIR is missing" >&2
+  echo "On build host: ./scripts/01-fetch-offline-content.sh (stages out/offline-repo/binary-tools)" >&2
+  exit 1
 fi
 
 if [[ "${KS_WANT_GUI,,}" == "yes" || "$KS_WANT_GUI" == "1" ]]; then

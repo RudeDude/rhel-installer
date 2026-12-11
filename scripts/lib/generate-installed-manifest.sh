@@ -2,6 +2,7 @@
 # Generate docs/INSTALLED-SOFTWARE-MANIFEST.md — flat default install lists only.
 # RPMs: required + recommended (if INCLUDE_RECOMMENDED=yes) + epel-extra + rpmfusion-extra
 # Python: python-extra.txt
+# Binary CLI tools: binary-tools.txt
 #
 #   ./scripts/lib/generate-installed-manifest.sh
 set -euo pipefail
@@ -34,8 +35,14 @@ py_list() {
   list_sorted "$ROOT/packages/python-extra.txt"
 }
 
+# "name version" from binary-tools.txt (columns: name version kind sha256 url)
+bin_list() {
+  read_pkg_list "$ROOT/packages/binary-tools.txt" | awk '{print $1" "$2}' | sort -u
+}
+
 mapfile -t RPMS < <(rpm_list | sort -u)
 mapfile -t PYS < <(py_list | sort -u)
+mapfile -t BINS < <(bin_list)
 
 {
   printf '# Default installed software\n\n'
@@ -56,6 +63,16 @@ mapfile -t PYS < <(py_list | sort -u)
     printf '%s\n' "${PYS[@]}"
     printf '```\n'
   fi
+
+  printf '\n## Binary CLI tools (%s)\n\n' "${#BINS[@]}"
+  if [[ ${#BINS[@]} -eq 0 ]]; then
+    printf '_None listed in packages/binary-tools.txt._\n'
+  else
+    printf 'Installed to `/usr/local/bin`; Helm plugins to `/usr/local/share/helm/plugins`.\n\n'
+    printf '```\n'
+    printf '%s\n' "${BINS[@]}"
+    printf '```\n'
+  fi
 } > "$OUT"
 
-echo "Wrote $OUT (${#RPMS[@]} RPMs, ${#PYS[@]} Python)"
+echo "Wrote $OUT (${#RPMS[@]} RPMs, ${#PYS[@]} Python, ${#BINS[@]} binary tools)"

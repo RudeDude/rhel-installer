@@ -7,7 +7,8 @@
 #   3) RPM Fusion download
 #   4) RKE2 RPM mirror (rpm.rancher.io — backup offline install)
 #   5) Python wheels
-#   6) Offline dep check
+#   6) Binary CLI tools (kubectl, helm, helm-diff, ... — pinned upstream assets)
+#   7) Offline dep check
 # Then stop the container (keep it for the next run). Does not remove by default.
 #
 #   ./scripts/01-fetch-offline-content.sh
@@ -31,6 +32,7 @@ SKIP_EPEL="${SKIP_EPEL:-0}"
 SKIP_RPMFUSION="${SKIP_RPMFUSION:-0}"
 SKIP_RKE2=0
 SKIP_WHEELS=0
+SKIP_BINARY_TOOLS=0
 SKIP_CHECK=0
 KEEP_RUNNING=0
 REMOVE_CONTAINER=0
@@ -45,6 +47,7 @@ Usage: $0 [options]
   --skip-rpmfusion    Skip RPM Fusion download
   --skip-rke2         Skip Rancher RKE2 RPM mirror (rpm.rancher.io)
   --skip-wheels       Skip Python wheel fetch
+  --skip-binary-tools Skip third-party CLI tools (packages/binary-tools.txt)
   --skip-check        Skip offline dependency check
   --keep-running      Leave container running (alias: --keep-container; default: stop, keep state)
   --remove-container  docker rm after stop (loses registration)
@@ -63,6 +66,7 @@ while [[ $# -gt 0 ]]; do
     --skip-rpmfusion) SKIP_RPMFUSION=1; shift ;;
     --skip-rke2) SKIP_RKE2=1; shift ;;
     --skip-wheels) SKIP_WHEELS=1; shift ;;
+    --skip-binary-tools) SKIP_BINARY_TOOLS=1; shift ;;
     --skip-check) SKIP_CHECK=1; shift ;;
     --keep-running|--keep-container) KEEP_RUNNING=1; shift ;;
     --remove-container) REMOVE_CONTAINER=1; shift ;;
@@ -121,56 +125,65 @@ fi
 
 if [[ "$SKIP_REPOSYNC" -eq 0 ]]; then
   echo
-  echo "==== [1/6] RHEL reposync ===="
+  echo "==== [1/7] RHEL reposync ===="
   bash "$LIB/reposync.sh"
 else
   echo
-  echo "==== [1/6] RHEL reposync — SKIPPED ===="
+  echo "==== [1/7] RHEL reposync — SKIPPED ===="
 fi
 
 if [[ "$SKIP_EPEL" -eq 0 ]]; then
   echo
-  echo "==== [2/6] EPEL packages ===="
+  echo "==== [2/7] EPEL packages ===="
   bash "$LIB/fetch-epel.sh"
 else
   echo
-  echo "==== [2/6] EPEL packages — SKIPPED ===="
+  echo "==== [2/7] EPEL packages — SKIPPED ===="
 fi
 
 if [[ "$SKIP_RPMFUSION" -eq 0 ]]; then
   echo
-  echo "==== [3/6] RPM Fusion packages ===="
+  echo "==== [3/7] RPM Fusion packages ===="
   bash "$LIB/fetch-rpmfusion.sh"
 else
   echo
-  echo "==== [3/6] RPM Fusion packages — SKIPPED ===="
+  echo "==== [3/7] RPM Fusion packages — SKIPPED ===="
 fi
 
 if [[ "$SKIP_RKE2" -eq 0 ]]; then
   echo
-  echo "==== [4/6] RKE2 RPM mirror (rpm.rancher.io) ===="
+  echo "==== [4/7] RKE2 RPM mirror (rpm.rancher.io) ===="
   bash "$LIB/fetch-rke2.sh"
 else
   echo
-  echo "==== [4/6] RKE2 RPM mirror — SKIPPED ===="
+  echo "==== [4/7] RKE2 RPM mirror — SKIPPED ===="
 fi
 
 if [[ "$SKIP_WHEELS" -eq 0 ]]; then
   echo
-  echo "==== [5/6] Python wheels ===="
+  echo "==== [5/7] Python wheels ===="
   bash "$LIB/fetch-python-wheels.sh"
 else
   echo
-  echo "==== [5/6] Python wheels — SKIPPED ===="
+  echo "==== [5/7] Python wheels — SKIPPED ===="
+fi
+
+if [[ "$SKIP_BINARY_TOOLS" -eq 0 ]]; then
+  echo
+  echo "==== [6/7] Binary CLI tools (kubectl, helm, helm-diff, ...) ===="
+  bash "$LIB/fetch-binary-tools.sh"
+else
+  echo
+  echo "==== [6/7] Binary CLI tools — SKIPPED ===="
 fi
 
 if [[ "$SKIP_CHECK" -eq 0 ]]; then
   echo
-  echo "==== [6/6] Offline dependency check ===="
+  echo "==== [7/7] Offline dependency check ===="
   bash "$LIB/check-offline-deps.sh"
 else
   echo
-  echo "==== [6/6] Offline dependency check — SKIPPED ===="
+  echo "==== [7/7] Offline dependency check — SKIPPED ===="
 fi
 
 echo

@@ -164,8 +164,12 @@ sudo dnf install rke2-server    # or: rke2-agent
 
 Ansible (`ansible-core` + EPEL `ansible`) is installed by `airgap-setup-2-install.sh`.
 
-Third-party CLIs (kubectl, helm, hauler, …): install under `/usr/local` or `/opt`,
-then trust with fapolicyd — see **`STIG-THIRD-PARTY-TOOLS.md`**.
+Third-party CLIs in `binary-tools.txt` (kubectl, helm + helm-diff, helmfile, k9s, …) are
+installed to `/usr/local/bin` by `airgap-setup-2-install.sh` and trusted with fapolicyd.
+Re-run after a USB update: `sudo install-binary-tools.sh`.
+As root use **`sudo -i`**: sudo's `secure_path` has no `/usr/local/bin`, so `sudo helm` fails.
+Other tools: install under `/usr/local` or `/opt`, then trust with fapolicyd —
+see **`STIG-THIRD-PARTY-TOOLS.md`**.
 
 ```text
 /root/airgap-packages/required.txt
@@ -174,6 +178,7 @@ then trust with fapolicyd — see **`STIG-THIRD-PARTY-TOOLS.md`**.
 /root/airgap-packages/epel-extra.txt         # includes ansible (collections)
 /root/airgap-packages/rpmfusion-extra.txt    # ffmpeg, gstreamer codecs, vlc, exfat
 /root/airgap-packages/rke2-extra.txt         # mirrored only — dnf install rke2-server|agent
+/root/airgap-packages/binary-tools.txt       # kubectl, helm, helm-diff, … (auto-installed)
 /root/airgap-packages/python-extra.txt
 /root/airgap-packages/groups.txt
 ```

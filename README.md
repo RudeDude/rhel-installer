@@ -41,6 +41,7 @@ USB
     ├── RPMFusion/              # ffmpeg, gstreamer codecs, vlc, exfat (free+nonfree staged)
     ├── RKE2/                   # Rancher RKE2 RPM mirror (manual dnf install)
     ├── python-wheels/          # pre-staged PyPI wheels (pipx, numpy, scapy, …)
+    ├── binary-tools/           # kubectl, helm, helm-diff, helmfile, k9s, … (pinned + sha256)
     ├── ks/ks.cfg
     ├── docs/                   # ROOT-HOME-README, OFFLINE-INSTALL, …
     └── scripts/                # airgap-setup, authorize, update, helpers
