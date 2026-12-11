@@ -75,7 +75,27 @@ done
 mkdir -p "$FILES"
 declare -A KEEP=()
 : > "$OUT/SHA256SUMS.tmp"
-fail=0
+
+# No progress meter (-sS): one status line per tool, and curl's error text is
+# captured for the summary. Fail on connect timeouts and stalled transfers
+# (<1 KiB/s for 60s) so they get retried instead of hanging.
+CURL_OPTS=(-fsSL --proto '=https' --tlsv1.2 --connect-timeout 30
+           --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 2)
+# Plain --retry skips resets and truncated transfers; newer curl can retry those too.
+curl_help="$(curl --help all 2>/dev/null || true)"
+if grep -q -- '--retry-all-errors' <<<"$curl_help"; then
+  CURL_OPTS+=(--retry-all-errors)        # curl >= 7.71
+elif grep -q -- '--retry-connrefused' <<<"$curl_help"; then
+  CURL_OPTS+=(--retry-connrefused)       # curl >= 7.52 (e.g. RHEL 8)
+fi
+curl_err="$(mktemp)"
+trap 'rm -f "$curl_err"' EXIT
+
+FAILED_TOOL=() FAILED_REASON=() FAILED_URL=()
+record_failure() {  # <name version> <reason> <url>
+  FAILED_TOOL+=("$1") FAILED_REASON+=("$2") FAILED_URL+=("$3")
+  echo "FAILED (details at the end)"
+}
 
 for line in "${LINES[@]}"; do
   read -r name version kind sha url _ <<<"$line"
@@ -84,30 +104,40 @@ for line in "${LINES[@]}"; do
   KEEP[$asset]=1
 
   if [[ -f "$dest" ]] && [[ "$(sha256sum "$dest" | awk '{print $1}')" == "$sha" ]]; then
-    echo "  OK (cached)  $name $version"
+    printf '  %-10s %-12s %s\n' "$name" "$version" "cached"
   else
-    echo "  fetch        $name $version  <- $url"
+    printf '  %-10s %-12s %s' "$name" "$version" "downloading ... "
     rm -f "$dest.part"
-    if ! curl -fL --retry 3 --retry-delay 2 --proto '=https' --tlsv1.2 -o "$dest.part" "$url"; then
-      echo "ERROR: download failed: $name ($url)" >&2
-      rm -f "$dest.part"; fail=1; continue
+    rc=0
+    curl "${CURL_OPTS[@]}" -o "$dest.part" "$url" 2>"$curl_err" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+      msg="$(grep -v '^[[:space:]]*$' "$curl_err" | tail -n 1)"
+      record_failure "$name $version" "download failed: ${msg:-curl exit $rc}" "$url"
+      rm -f "$dest.part"; continue
     fi
     got="$(sha256sum "$dest.part" | awk '{print $1}')"
     if [[ "$got" != "$sha" ]]; then
-      echo "ERROR: sha256 mismatch for $name $version" >&2
-      echo "  expected $sha" >&2
-      echo "  got      $got" >&2
-      rm -f "$dest.part"; fail=1; continue
+      record_failure "$name $version" "sha256 mismatch: expected $sha, got $got" "$url"
+      rm -f "$dest.part"; continue
     fi
     mv -f "$dest.part" "$dest"
-    echo "  OK           $name $version"
+    echo "OK ($(du -h "$dest" | cut -f1))"
   fi
   printf '%s  %s\n' "$sha" "$asset" >> "$OUT/SHA256SUMS.tmp"
 done
 
-if [[ "$fail" -ne 0 ]]; then
+if [[ ${#FAILED_TOOL[@]} -gt 0 ]]; then
   rm -f "$OUT/SHA256SUMS.tmp"
-  echo "ERROR: one or more binary tools failed to download/verify" >&2
+  {
+    echo
+    echo "ERROR: ${#FAILED_TOOL[@]} of ${#LINES[@]} binary tools failed:"
+    for i in "${!FAILED_TOOL[@]}"; do
+      echo "  ${FAILED_TOOL[$i]}: ${FAILED_REASON[$i]}"
+      echo "    ${FAILED_URL[$i]}"
+    done
+    echo "Tools that verified are kept; nothing was pruned and SHA256SUMS was not updated."
+    echo "Fix or retry, then re-run just this step: bash scripts/lib/fetch-binary-tools.sh${1:+ $1}"
+  } >&2
   exit 1
 fi
 
