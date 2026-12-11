@@ -49,6 +49,7 @@ if [[ ${#HELPERS[@]} -eq 0 ]]; then
     airgap-setup-1-copy-mirror.sh
     airgap-setup-2-install.sh
     update-target-repo-from-usb.sh
+    install-binary-tools.sh
   )
 fi
 

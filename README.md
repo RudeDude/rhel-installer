@@ -40,6 +40,7 @@ USB
     ├── EPEL/                   # required RPMs: htop, nload, pv, keepassxc, rdesktop
     ├── RPMFusion/              # ffmpeg, gstreamer codecs (free+nonfree staged)
     ├── python-wheels/          # pre-staged PyPI wheels (pipx + deps)
+    ├── binary-tools/           # kubectl, helm, helm-diff, helmfile, k9s, … (pinned + sha256)
     ├── ks/ks.cfg
     ├── docs/                   # ROOT-HOME-README, OFFLINE-INSTALL, …
     └── scripts/                # airgap-setup, authorize, update, helpers

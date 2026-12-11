@@ -3,7 +3,7 @@
 Names installed by this project’s default process (not every RPM on the offline mirror).
 Regenerate: `./scripts/lib/generate-installed-manifest.sh`
 
-## RPM packages (86)
+## RPM packages (87)
 
 ```
 ansible
@@ -24,8 +24,8 @@ freerdp
 fuse-exfat
 gedit
 git
-gitk
 git-lfs
+gitk
 gnome-system-monitor
 gnome-terminal
 gstreamer1-libav
@@ -40,15 +40,15 @@ htop
 iotop
 iproute
 iputils
+java-1.8.0-openjdk
+java-1.8.0-openjdk-devel
+java-1.8.0-openjdk-headless
 java-11-openjdk
 java-11-openjdk-devel
 java-11-openjdk-headless
 java-17-openjdk
 java-17-openjdk-devel
 java-17-openjdk-headless
-java-1.8.0-openjdk
-java-1.8.0-openjdk-devel
-java-1.8.0-openjdk-headless
 jq
 keepassxc
 less
@@ -66,12 +66,12 @@ procps-ng
 psmisc
 pv
 python3
-python3.11
-python3.11-pip
-python3.11-setuptools
 python3-devel
 python3-pip
 python3-setuptools
+python3.11
+python3.11-pip
+python3.11-setuptools
 rdesktop
 rsync
 socat
@@ -92,6 +92,7 @@ wireshark
 wireshark-cli
 xz
 zip
+zstd
 ```
 
 ## Python packages (5)
@@ -102,4 +103,28 @@ bitstring
 numpy
 pipx
 scapy
+```
+
+## Binary CLI tools (17)
+
+Installed to `/usr/local/bin`; Helm plugins to `/usr/local/share/helm/plugins`.
+
+```
+crane 0.20.6
+grype 0.102.0
+hauler 2.0.2
+helm 3.18.4
+helm-diff 3.15.4
+helmfile 1.4.5
+k9s 0.51.0
+kind 0.30.0
+kubectl 1.33.5
+kustomize 5.4.3
+logcli 3.1.1
+sops 3.9.0
+syft 1.36.0
+trivy 0.72.0
+vendir 0.45.2
+yq 4.48.1
+zellij 0.43.1
 ```

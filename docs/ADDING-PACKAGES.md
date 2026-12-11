@@ -17,8 +17,9 @@ For packages only in **EPEL** or **RPM Fusion**, add them to the matching list f
 | `python-extra.txt` | Yes (via offline wheels + pip) |
 | `available-manual.txt` | **No** — document-only; operator runs `dnf install` when needed |
 | `rke2-extra.txt` | **No** — mirrored only; `sudo dnf install rke2-server` / `rke2-agent` when needed |
+| `binary-tools.txt` | Yes — third-party CLIs (kubectl, helm, helm-diff, …) via `install-binary-tools.sh` (§C2) |
 
-**Flat default-install lists** (RPM names + Python apps only — not the full mirror):  
+**Flat default-install lists** (RPM names + Python apps + binary CLI tools — not the full mirror):  
 `docs/INSTALLED-SOFTWARE-MANIFEST.md` — `./scripts/lib/generate-installed-manifest.sh` (also run from kickstart generation).
 
 Container stack examples in `available-manual.txt`: `podman-docker`, `podman`, `buildah`, `skopeo`, `containernetworking-plugins`, plus optional `runc` / `crun` / `slirp4netns` / `fuse-overlayfs`.
@@ -159,6 +160,54 @@ Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfr
 
 > Compiled extensions need manylinux wheels matching the target; pure-Python packages (like pipx) stage cleanly as `py3-none-any.whl`.
 
+## C2. Add a third-party CLI with no RPM (kubectl, helm, helm plugins, …)
+
+1. Add one line to **`packages/binary-tools.txt`**:
+
+   ```text
+   # name     version  kind         sha256      url
+   kubectl    1.33.5   bin          <sha256>    https://dl.k8s.io/release/v1.33.5/bin/linux/amd64/kubectl
+   ```
+
+   | Column | Meaning |
+   |--------|---------|
+   | `name` | Command name; installed as `/usr/local/bin/<name>`. |
+   | `kind` | `bin` (bare binary), `tar.gz` / `zip` (binary inside an archive), `helm-plugin` (tarball with `<dir>/plugin.yaml`). |
+   | `sha256` | The project's published checksum for that asset. |
+   | `member` | Optional 6th column, archives only: file name inside the archive if it differs from `name`. |
+
+2. Build host: `./scripts/01-fetch-offline-content.sh` (or `./scripts/lib/fetch-binary-tools.sh`). Downloads to `out/offline-repo/binary-tools/`, rejects sha256 mismatches, prunes old versions.
+3. Push to USB: `sudo ./scripts/04-update-usb.sh --repos --device /dev/sdX`
+4. Target: `airgap-setup-2-install.sh` installs on first setup. After an update: `sudo update-target-repo-from-usb.sh && sudo install-binary-tools.sh`.
+
+`install-binary-tools.sh` re-checks each sha256, installs `root:root 0755`, rebuilds `/etc/fapolicyd/trust.d/airgap-binary-tools`, and fails if any tool does not run.
+
+Do not list a tool that is also installed by RPM (e.g. `jq`).
+
+### Helm plugins (helm-diff)
+
+- Extracted to `/usr/local/share/helm/plugins/<dir>`. Install hooks are not run (helm-diff's would download from GitHub); the release tarball already contains the binary.
+- `/etc/profile.d/airgap-binary-tools.sh` sets `HELM_PLUGINS` for login shells unless already set, and adds `/usr/local/bin` to `PATH`.
+- Root gets a symlink in `/root/.local/share/helm/plugins/`, because sudo drops `HELM_PLUGINS`.
+- Non-login shells (`ssh host helmfile apply`) need `HELM_PLUGINS=/usr/local/share/helm/plugins` set explicitly.
+- `helm plugin install` as non-root fails (root-owned directory); add plugins to `binary-tools.txt`.
+- Check: `helm plugin list`, `helm diff version`.
+
+### sudo
+
+RHEL's sudo `secure_path` has no `/usr/local/bin`, and this project does not change it.
+
+| Command | Works? |
+|---------|--------|
+| `sudo helm …` | No (`command not found`) |
+| `sudo /usr/local/bin/helm …` | Yes |
+| `sudo /usr/local/bin/helmfile …` | No (helmfile finds `helm` via `PATH`) |
+| `sudo -i`, then `helmfile apply` | Yes |
+
+### fapolicyd
+
+Default rules let root execute untrusted files, so verify trust as a regular user: `su - someuser -c 'helm version'`. Denials appear in `journalctl -u fapolicyd` as `dec=deny_audit perm=execute`.
+
 ## D. Refresh security updates later (re-sync)
 
 When you want newer errata on the stick:
@@ -181,6 +230,7 @@ You do **not** need to change package lists just to pick up newer NEVRAs of pack
 | 2a | RPM in BaseOS/AppStream/CRB? → `required.txt` / `recommended.txt` |
 | 2b | RPM only in EPEL? → `epel-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
 | 2c | PyPI only? → `python-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
+| 2d | Upstream binary / tarball / Helm plugin only? → `binary-tools.txt` (§C2) → `./scripts/01-fetch-offline-content.sh` |
 | 3 | `./scripts/01-fetch-offline-content.sh --only-check` for RPMs |
 | 4 | Update USB offline partition |
 | 5 | Install offline (`dnf` and/or `python3.11 -m pip --no-index …`) |
@@ -234,6 +284,7 @@ sudo dnf install --assumeno htop   # shows the transaction; look for "No match" 
 | `packages/rpmfusion-extra.txt` | RPM Fusion RPMs → `out/offline-repo/RPMFusion` |
 | `packages/rke2-extra.txt` | Rancher RKE2 RPMs → `out/offline-repo/RKE2/` (manual install) |
 | `packages/python-extra.txt` | PyPI names → wheels in `out/offline-repo/python-wheels` |
+| `packages/binary-tools.txt` | Third-party CLIs → `out/offline-repo/binary-tools/` (auto-installed) |
 | `packages/groups.txt` | Comps groups (mostly package-mode installs) |
 | `scripts/01-fetch-offline-content.sh` | RHEL + EPEL + Fusion + wheels + dep check; stops the container |
 | `scripts/02-build-kickstart-iso.sh` | Builds `out/ks.cfg` + custom boot ISO |
@@ -242,3 +293,5 @@ sudo dnf install --assumeno htop   # shows the transaction; look for "No match" 
 | `scripts/lib/*` | Implementation helpers for the numbered steps |
 | `scripts/airgap-setup-1-copy-mirror.sh` | Target step 1: USB → local mirror |
 | `scripts/airgap-setup-2-install.sh` | Target step 2: packages from local disk |
+| `scripts/lib/fetch-binary-tools.sh` | Build host: download + sha256-verify `binary-tools.txt` assets |
+| `scripts/install-binary-tools.sh` | Target: install binaries/Helm plugins, fapolicyd trust, version checks |

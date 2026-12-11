@@ -9,6 +9,11 @@ This guide is for air-gapped operators who install **kubectl, helm, helmfile,
 k9s, hauler, crane, kustomize**, RKE2 bits, etc. outside the RHEL installer RPM
 lists.
 
+> Tools in `packages/binary-tools.txt` are installed and trusted automatically by
+> `install-binary-tools.sh` (`/etc/fapolicyd/trust.d/airgap-binary-tools`, rebuilt on
+> every run). The manual steps below are for tools not in that list, and for files a
+> tool extracts at runtime (e.g. Hauler under `~/.hauler`).
+
 Related: container-related **RPMs** that are on the offline mirror but not
 auto-installed are listed in `packages/available-manual.txt`.
 
