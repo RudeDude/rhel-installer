@@ -14,8 +14,9 @@
 #   ./scripts/04-update-usb.sh --dry-run
 #
 # Partition layout is owned solely by 03-prepare-usb.sh (first image).
-# If the multi-GB data partition is missing from the table, re-run 07 (or fix
-# GPT manually) — this script will refuse rather than create partitions.
+# If the multi-GB data partition is missing from the table, re-run
+# 03-prepare-usb.sh (or fix GPT manually) — this script will refuse rather than
+# create partitions.
 #
 # Kickstart (KS_BOOT_SOURCE=data): lives on LABEL=RHEL8OFFLINE as ks/ks.cfg.
 #   ./scripts/02-build-kickstart-iso.sh && sudo $0 --ks --device /dev/sdX
@@ -26,22 +27,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=scripts/lib/common.sh
+source "$ROOT/scripts/lib/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-DO_REPOS=1
+MODE_EXPLICIT=0
+DO_REPOS=0
 DO_KS_ONLY=0
 DO_BOOT=0
 DRY_RUN=0
 DEVICE="${USB_DEVICE:-}"
 USB_REPO_LABEL="${USB_REPO_LABEL:-RHEL8OFFLINE}"
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
 OUT_ISO="${OUT_ISO:-$ROOT/out/rhel-8.10-airgap-ks.iso}"
 [[ "$OUT_ISO" != /* ]] && OUT_ISO="$ROOT/${OUT_ISO#./}"
 ISO_EXTRACT="${ISO_EXTRACT:-$ROOT/out/iso-work/extract}"
@@ -85,23 +81,38 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --repos) DO_REPOS=1; DO_KS_ONLY=0; DO_BOOT=0; shift ;;
-    --ks) DO_REPOS=0; DO_KS_ONLY=1; DO_BOOT=0; shift ;;
-    --boot) DO_BOOT=1; DO_REPOS=0; DO_KS_ONLY=0; shift ;;
-    --all) DO_BOOT=1; DO_REPOS=1; DO_KS_ONLY=0; shift ;;
+    --repos) MODE_EXPLICIT=1; DO_REPOS=1; shift ;;
+    --ks) MODE_EXPLICIT=1; DO_KS_ONLY=1; shift ;;
+    --boot) MODE_EXPLICIT=1; DO_BOOT=1; shift ;;
+    --all) MODE_EXPLICIT=1; DO_BOOT=1; DO_REPOS=1; shift ;;
     --repair-gpt|--dd-boot|--reimage)
       echo "ERROR: $1 is not supported by 04-update-usb.sh" >&2
       echo "This script never rewrites partition tables or dd's the disk." >&2
       echo "Use: sudo ./scripts/03-prepare-usb.sh --yes /dev/sdX" >&2
       exit 2
       ;;
-    --device) DEVICE="$2"; shift 2 ;;
-    --label) USB_REPO_LABEL="$2"; shift 2 ;;
+    --device)
+      [[ $# -ge 2 ]] || { echo "ERROR: --device requires a path argument" >&2; usage >&2; exit 2; }
+      DEVICE="$2"; shift 2
+      ;;
+    --label)
+      [[ $# -ge 2 ]] || { echo "ERROR: --label requires a name argument" >&2; usage >&2; exit 2; }
+      USB_REPO_LABEL="$2"; shift 2
+      ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+# Default action when no mode flag is given: --repos
+if [[ "$MODE_EXPLICIT" -eq 0 ]]; then
+  DO_REPOS=1
+fi
+# --repos already runs refresh_operator_files, so --ks is subsumed
+if [[ "$DO_REPOS" -eq 1 ]]; then
+  DO_KS_ONLY=0
+fi
 
 disk_base() { basename "$1"; }
 
@@ -256,43 +267,13 @@ umount_data_part() {
 
 refresh_operator_files() {
   echo "==> Refreshing kickstart, scripts, packages lists, docs on data partition"
-  mkdir -p "$MNT/scripts" "$MNT/packages" "$MNT/docs" "$MNT/ks"
-  if [[ -f "$ROOT/out/ks.cfg" ]]; then
-    cp -a "$ROOT/out/ks.cfg" "$MNT/ks/ks.cfg"
+  stage_operator_files "$ROOT" "$MNT"
+  if [[ -f "$MNT/ks/ks.cfg" ]]; then
     echo "    ks/ks.cfg ($(wc -c < "$MNT/ks/ks.cfg") bytes)"
-  else
-    echo "WARN: out/ks.cfg missing — run ./scripts/02-build-kickstart-iso.sh" >&2
   fi
-  if [[ -f "$ROOT/scripts/target-scripts.list" ]]; then
-    cp -a "$ROOT/scripts/target-scripts.list" "$MNT/scripts/"
-    mapfile -t _ts < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-      "$ROOT/scripts/target-scripts.list")
-  else
-    _ts=(airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh
-         enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh
-         install-airgap-helpers.sh airgap-setup-1-copy-mirror.sh
-         airgap-setup-2-install.sh update-target-repo-from-usb.sh)
-  fi
-  for s in "${_ts[@]}"; do
-    [[ -f "$ROOT/scripts/$s" ]] && cp -a "$ROOT/scripts/$s" "$MNT/scripts/" && chmod 755 "$MNT/scripts/$s"
-  done
-  cp -a "$ROOT/packages"/*.txt "$MNT/packages/" 2>/dev/null || true
-  cp -a "$ROOT/docs"/*.md "$MNT/docs/" 2>/dev/null || true
-  [[ -f "$ROOT/docs/OFFLINE-INSTALL.md" ]] && cp -a "$ROOT/docs/OFFLINE-INSTALL.md" "$MNT/OFFLINE-INSTALL.md"
-  [[ -f "$ROOT/README.md" ]] && cp -a "$ROOT/README.md" "$MNT/docs/PROJECT-README.md"
-  cat > "$MNT/README-ON-MEDIA.txt" <<EOF
-Air-gap media (content updated $(date -Is) via 04-update-usb — mount only)
-Label: $USB_REPO_LABEL
-Kickstart: ks/ks.cfg
-
-On target (first setup — two steps):
-  sudo authorize-offline-usb.sh
-  sudo mount-offline-usb.sh
-  sudo bash /mnt/rhel8offline/scripts/airgap-setup-1-copy-mirror.sh   # STEP 1 of 2
-  sudo umount /mnt/rhel8offline   # unplug USB
-  sudo airgap-setup-2-install.sh                                      # STEP 2 of 2
-EOF
-  if command -v e2label >/dev/null 2>&1 && [[ "$(blkid -o value -s TYPE "$PART")" == ext4 ]]; then
+  write_readme_on_media "$MNT" "$USB_REPO_LABEL" \
+    "RHEL 8.10 air-gapped media (content updated via 04-update-usb — mount only)"
+  if command -v e2label >/dev/null 2>&1 && [[ "$(blkid -o value -s TYPE "$PART" 2>/dev/null || true)" == ext4 ]]; then
     # label is a filesystem metadata write, not a partition-table write
     e2label "$PART" "$USB_REPO_LABEL" 2>/dev/null || true
   fi
@@ -313,14 +294,17 @@ update_boot_files_via_mount() {
   elif [[ -f "$OUT_ISO" ]] && command -v xorriso >/dev/null 2>&1; then
     src="$(mktemp -d)"
     echo "    Extracting boot files from $OUT_ISO -> $src"
-    # Minimal extract for ESP / boot configs
+    # Minimal extract for ESP / boot configs (avoid extracting ~3GB liveimg.tar.gz)
     xorriso -osirrox on -indev "$OUT_ISO" \
       -extract /EFI "$src/EFI" \
       -extract /isolinux "$src/isolinux" \
       -extract /ks "$src/ks" \
       2>/dev/null || true
-    # Some ISOs nest differently
-    xorriso -osirrox on -indev "$OUT_ISO" -extract / "$src/full" 2>/dev/null || true
+    # Only fall back if neither EFI nor isolinux was extracted at ISO root
+    if [[ ! -d "$src/EFI" && ! -d "$src/isolinux" ]]; then
+      echo "    Fallback: extracting /EFI and /isolinux via full ISO scan"
+      xorriso -osirrox on -indev "$OUT_ISO" -extract / "$src/full" 2>/dev/null || true
+    fi
   else
     echo "WARN: no ISO extract and no OUT_ISO/xorriso — cannot refresh boot files" >&2
     echo "      Run ./scripts/02-build-kickstart-iso.sh first, or skip --boot" >&2
@@ -374,28 +358,32 @@ update_boot_files_via_mount() {
     # -rltD ≈ archive minus -pgo (perms/owner/group); drop links if unsupported
     local fat_rsync=(rsync -rltD --no-perms --no-owner --no-group --no-acls --no-xattrs --modify-window=1)
 
-    # Copy EFI tree if present on ESP
+    # Copy EFI tree if present on ESP (already includes EFI/BOOT/grub.cfg)
+    local copied_efi=0
     for efi_src in "$src/EFI" "$src/full/EFI"; do
       if [[ -d "$efi_src" ]]; then
         mkdir -p "$bmnt/EFI"
         if "${fat_rsync[@]}" "$efi_src"/ "$bmnt/EFI"/; then
           echo "      updated EFI/ from $(basename "$(dirname "$efi_src")")/EFI"
           updated=1
+          copied_efi=1
         fi
         break
       fi
     done
-    # Common flat ESP layout: EFI/BOOT/grub.cfg
-    for gsrc in "$src/EFI/BOOT/grub.cfg" "$src/full/EFI/BOOT/grub.cfg"; do
-      if [[ -f "$gsrc" ]]; then
-        mkdir -p "$bmnt/EFI/BOOT"
-        cp --no-preserve=mode,ownership,timestamps "$gsrc" "$bmnt/EFI/BOOT/grub.cfg" 2>/dev/null \
-          || cp "$gsrc" "$bmnt/EFI/BOOT/grub.cfg"
-        echo "      updated EFI/BOOT/grub.cfg"
-        updated=1
-        break
-      fi
-    done
+    # Fallback flat ESP copy only if full EFI/ tree was not copied above
+    if [[ "$copied_efi" -eq 0 ]]; then
+      for gsrc in "$src/EFI/BOOT/grub.cfg" "$src/full/EFI/BOOT/grub.cfg"; do
+        if [[ -f "$gsrc" ]]; then
+          mkdir -p "$bmnt/EFI/BOOT"
+          cp --no-preserve=mode,ownership,timestamps "$gsrc" "$bmnt/EFI/BOOT/grub.cfg" 2>/dev/null \
+            || cp "$gsrc" "$bmnt/EFI/BOOT/grub.cfg"
+          echo "      updated EFI/BOOT/grub.cfg"
+          updated=1
+          break
+        fi
+      done
+    fi
     # Optional: isolinux if somehow on a small fat (uncommon)
     for isrc in "$src/isolinux" "$src/full/isolinux"; do
       if [[ -d "$isrc" && -d "$bmnt/isolinux" ]]; then
