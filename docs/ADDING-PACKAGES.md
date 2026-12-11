@@ -6,7 +6,7 @@ There are two different problems people mix up:
 2. **Have the RPM (and deps) on the USB** so offline `dnf install` can succeed
 
 For packages already in your mirrored **BaseOS / AppStream / CRB** trees, (2) is already done.  
-For packages only in **EPEL** or **RPM Fusion**, add them to the matching list file and run the fetch script.
+For packages only in **EPEL**, **RPM Fusion**, or **RKE2**, add them to the matching list file and run the fetch script.
 
 **Auto-install vs available-only:**
 
@@ -15,15 +15,15 @@ For packages only in **EPEL** or **RPM Fusion**, add them to the matching list f
 | `required.txt`, `recommended.txt` | Yes |
 | `epel-extra.txt`, `rpmfusion-extra.txt` | Yes |
 | `python-extra.txt` | Yes (via offline wheels + pip) |
-| `available-manual.txt` | **No** — document-only; operator runs `dnf install` when needed |
-| `rke2-extra.txt` | **No** — mirrored only; `sudo dnf install rke2-server` / `rke2-agent` when needed |
+| `available-manual.txt` | **No** — verified by `--only-check`; operator runs `dnf install` when needed |
+| `rke2-extra.txt` | **No** — mirrored & verified only; `sudo dnf install rke2-server` / `rke2-agent` when needed |
 
 **Flat default-install lists** (RPM names + Python apps only — not the full mirror):  
 `docs/INSTALLED-SOFTWARE-MANIFEST.md` — `./scripts/lib/generate-installed-manifest.sh` (also run from kickstart generation).
 
 Container stack examples in `available-manual.txt`: `podman-docker`, `podman`, `buildah`, `skopeo`, `containernetworking-plugins`, plus optional `runc` / `crun` / `slirp4netns` / `fuse-overlayfs`.
 
-## RHEL package names for this request
+## Common RHEL / EPEL package name examples
 
 | Wanted | RHEL / EPEL package | Already on media? |
 |--------|---------------------|-------------------|
@@ -84,7 +84,7 @@ dnf info rsync openssh-server
      repodata/
    ```
 
-3. Update USB offline partition (`03-prepare-usb.sh`, or rsync `EPEL/`).
+3. Push to USB: `sudo ./scripts/04-update-usb.sh --repos --device /dev/sdX` (or `03-prepare-usb.sh` for first-time write).
 4. On the installed system with offline repos enabled: `sudo dnf install htop nload …`
 
 > Full EPEL “Everything” is large. Prefer **targeted** downloads.
@@ -95,7 +95,7 @@ dnf info rsync openssh-server
 2. Run the fetch script (handles CRB, EPEL, and RPM Fusion in one pass):
 
    ```bash
-   ./scripts/01-fetch-offline-content.sh     # fetches RHEL+EPEL+Fusion+wheels
+   ./scripts/01-fetch-offline-content.sh     # fetches RHEL+EPEL+Fusion+RKE2+wheels
    ```
 
    Builds:
@@ -127,7 +127,8 @@ Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfr
 
    ```bash
    pip install --no-index --find-links=python-wheels -r requirements.txt --dry-run
-   # (in a temp venv; fails the script if any dep is missing)
+   # (runs in a temp python3.11 venv when python3.11 is installed on the build host;
+   #  otherwise falls back to checking filename coverage for requirements.txt)
    ```
 
    Config in `config.env` (optional):
@@ -146,13 +147,14 @@ Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfr
    - `python3.11`, `python3.11-pip`, `python3.11-setuptools`  
      (base `python3` on RHEL 8 is often 3.6 — too old for modern pipx)
 
-4. On the air-gapped host (USB mounted):
+4. On the air-gapped host (using the local mirror after Step 1):
 
    ```bash
    sudo dnf install python3.11 python3.11-pip
    python3.11 -m pip install --no-index \
-     --find-links=/mnt/rhel8offline/python-wheels \
-     -r /mnt/rhel8offline/python-wheels/requirements.txt
+     --find-links=/var/lib/offline-repos/python-wheels \
+     -r /var/lib/offline-repos/python-wheels/requirements.txt
+   # (Or use /mnt/rhel8offline/python-wheels if installing directly from mounted USB)
    ```
 
    `airgap-setup-2-install.sh` does this automatically when `python-wheels/` is on the media.
@@ -164,9 +166,9 @@ Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfr
 When you want newer errata on the stick:
 
 ```bash
-# Container still registered, or re-run ./scripts/01-fetch-offline-content.sh
+# Reuses the stopped rhel8-reposync container; dnf reposync -n fetches newer packages into out/offline-repo/
 ./scripts/01-fetch-offline-content.sh
-# dnf reposync -n is incremental-ish: re-downloads newer packages into out/offline-repo/
+# Optional snapshot of repo sizes / RPM counts:
 ./scripts/status-reposync.sh
 sudo ./scripts/04-update-usb.sh --repos --device /dev/sdb   # incremental update only
 ```
@@ -178,11 +180,13 @@ You do **not** need to change package lists just to pick up newer NEVRAs of pack
 | Step | Action |
 |------|--------|
 | 1 | Is it an **RPM** or a **PyPI** package? |
-| 2a | RPM in BaseOS/AppStream/CRB? → `required.txt` / `recommended.txt` |
+| 2a | RPM in BaseOS/AppStream/CRB? → `required.txt` / `recommended.txt` (or `available-manual.txt` for manual install) |
 | 2b | RPM only in EPEL? → `epel-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
-| 2c | PyPI only? → `python-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
+| 2c | RPM only in RPM Fusion? → `rpmfusion-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
+| 2d | Rancher RKE2 RPM? → `rke2-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
+| 2e | PyPI only? → `python-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
 | 3 | `./scripts/01-fetch-offline-content.sh --only-check` for RPMs |
-| 4 | Update USB offline partition |
+| 4 | Update USB offline partition (`sudo ./scripts/04-update-usb.sh --repos --device /dev/sdX`) |
 | 5 | Install offline (`dnf` and/or `python3.11 -m pip --no-index …`) |
 
 ## Will offline `dnf install` get all dependencies?
@@ -192,7 +196,9 @@ You do **not** need to change package lists just to pick up newer NEVRAs of pack
 | Source | How deps are covered |
 |--------|----------------------|
 | BaseOS / AppStream / CRB | Full newest-only `reposync` mirrors the whole repo, so normal RPM dependencies for packages in those repos should resolve from the same media. |
-| EPEL (targeted) | `./scripts/01-fetch-offline-content.sh` runs `dnf download --resolve --alldeps`, so listed EPEL packages **and** their dependencies are pulled into `out/offline-repo/EPEL/`. On the target, enable BaseOS+AppStream+CRB+EPEL together so dnf can take a dep from any of them. |
+| EPEL (targeted) | `./scripts/01-fetch-offline-content.sh` runs `dnf download --resolve --alldeps`, so listed EPEL packages **and** their dependencies are pulled into `out/offline-repo/EPEL/`. On the target, enable all offline repos together so dnf can take a dep from any of them. |
+| RPM Fusion (targeted) | `lib/fetch-rpmfusion.sh` runs `dnf download --resolve --alldeps` with EPEL + CRB enabled and stores non-duplicate RPMs under `out/offline-repo/RPMFusion/`. |
+| RKE2 (targeted) | `lib/fetch-rke2.sh` resolves from `rpm.rancher.io` + RHEL repos and stores RKE2 RPMs under `out/offline-repo/RKE2/` (manual `dnf install rke2-server` / `rke2-agent`). |
 
 Caveats:
 
@@ -213,7 +219,7 @@ On the **build host**, with the `rhel8-reposync` container and trees under `out/
 CHECK_GUI_GROUP=1 ./scripts/01-fetch-offline-content.sh --only-check
 ```
 
-That points dnf at **only** `file:///repo/{BaseOS,AppStream,CodeReadyBuilder,EPEL}` (no CDN) and runs `dnf install --downloadonly` for the airgap-setup-2 package set. Exit 0 means the full dependency closure is available offline.
+That points dnf at **only** `file:///repo/{BaseOS,AppStream,CodeReadyBuilder,EPEL,RPMFusion,RKE2}` (no CDN) and runs `dnf install --downloadonly` for `required.txt`, `recommended.txt`, `epel-extra.txt`, `rpmfusion-extra.txt`, `available-manual.txt`, and `rke2-extra.txt`. Exit 0 means the full dependency closure is available offline.
 
 On an **installed air-gapped system** (USB mounted):
 
@@ -234,8 +240,8 @@ sudo dnf install --assumeno htop   # shows the transaction; look for "No match" 
 | `packages/rpmfusion-extra.txt` | RPM Fusion RPMs → `out/offline-repo/RPMFusion` |
 | `packages/rke2-extra.txt` | Rancher RKE2 RPMs → `out/offline-repo/RKE2/` (manual install) |
 | `packages/python-extra.txt` | PyPI names → wheels in `out/offline-repo/python-wheels` |
-| `packages/groups.txt` | Comps groups (mostly package-mode installs) |
-| `scripts/01-fetch-offline-content.sh` | RHEL + EPEL + Fusion + wheels + dep check; stops the container |
+| `packages/groups.txt` | Extra comps groups (used when `KS_INSTALL_MODE=packages`) |
+| `scripts/01-fetch-offline-content.sh` | RHEL + EPEL + RPM Fusion + RKE2 + wheels + dep check; stops the container |
 | `scripts/02-build-kickstart-iso.sh` | Builds `out/ks.cfg` + custom boot ISO |
 | `scripts/03-prepare-usb.sh` | Writes USB; copies **all** offline content + docs |
 | `scripts/04-update-usb.sh` | Incremental USB content update (mount only) |
