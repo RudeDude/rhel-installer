@@ -123,10 +123,11 @@ EOF
   find "$stage" -mindepth 2 -name "*.rpm" -type f \
     -exec mv -n {} "$stage/" \; 2>/dev/null || true
 
-  # Pinned: drop rke2-server/agent/common RPMs of any other version (from earlier runs), so
-  # `dnf install rke2-server` on the target can only resolve the pinned release.
+  # Pinned: drop rke2-server/agent/common RPMs of any other version (seeded from earlier
+  # runs), so `dnf install rke2-server` on the target can only resolve the pinned release.
+  # Prune the stage, not Packages: the stage replaces Packages below.
   if [[ -n "${RKE2_RPM_VER}" ]]; then
-    for rpm in /repo/RKE2/Packages/rke2-{server,agent,common}-*.rpm; do
+    for rpm in "$stage"/rke2-{server,agent,common}-*.rpm; do
       [[ -f "$rpm" ]] || continue
       case "$(basename "$rpm")" in
         rke2-*-"${RKE2_RPM_VER}"-*) ;;
