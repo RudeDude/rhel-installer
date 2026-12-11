@@ -18,16 +18,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
 LIST="${1:-${BINARY_TOOLS_FILE:-$ROOT/packages/binary-tools.txt}}"
 [[ "$LIST" != /* ]] && LIST="$ROOT/${LIST#./}"
 OUT="$REPO_DIR/binary-tools"
