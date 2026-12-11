@@ -46,40 +46,53 @@ if ! docker exec -u 0 "$CONTAINER_NAME" rpm -q rpmfusion-free-release >/dev/null
   exit 1
 fi
 
+RPMFUSION_SKIP_NONFREE="${RPMFUSION_SKIP_NONFREE:-0}"
 pkg_args="${PKGS[*]}"
 echo "==> dnf download --resolve --alldeps -> /repo/RPMFusion/Packages"
-docker exec -u 0 "$CONTAINER_NAME" bash -lc "
+docker exec -u 0 \
+  -e "PKG_ARGS=${pkg_args}" \
+  -e "RPMFUSION_SKIP_NONFREE=${RPMFUSION_SKIP_NONFREE}" \
+  "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
-  mkdir -p /repo/RPMFusion/Packages
-  cd /repo/RPMFusion/Packages
+  stage="/repo/RPMFusion/Packages.staging"
+  cleanup() { rm -rf "$stage"; }
+  trap cleanup EXIT
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cd "$stage"
+  repo_args=(--enablerepo=epel --enablerepo=rpmfusion-free*)
+  if [[ "${RPMFUSION_SKIP_NONFREE:-0}" != "1" ]]; then
+    repo_args+=(--enablerepo=rpmfusion-nonfree*)
+  fi
+  # shellcheck disable=SC2086
   dnf -y download --resolve --alldeps \
     --setopt=reposdir=/etc/yum.repos.d \
-    --enablerepo=epel \
-    --enablerepo=rpmfusion-free* \
-    --enablerepo=rpmfusion-nonfree* \
-    $pkg_args
-  find /repo/RPMFusion -name '*.rpm' -type f ! -path '/repo/RPMFusion/Packages/*' \
-    -exec mv -n {} /repo/RPMFusion/Packages/ \\; 2>/dev/null || true
+    "${repo_args[@]}" \
+    ${PKG_ARGS}
+  find "$stage" -mindepth 2 -name "*.rpm" -type f \
+    -exec mv -n {} "$stage/" \; 2>/dev/null || true
   pruned=0
-  for rpm in /repo/RPMFusion/Packages/*.rpm; do
-    [[ -f \"\$rpm\" ]] || continue
-    base=\$(basename \"\$rpm\")
+  for rpm in "$stage"/*.rpm; do
+    [[ -f "$rpm" ]] || continue
+    base=$(basename "$rpm")
     if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL \
-         -name \"\$base\" 2>/dev/null | grep -q .; then
-      rm -f \"\$rpm\"; pruned=\$((pruned+1))
+         -name "$base" 2>/dev/null | grep -q .; then
+      rm -f "$rpm"; pruned=$((pruned+1))
     fi
   done
-  echo \"  pruned \$pruned duplicate RPMs\"
+  echo "  pruned $pruned duplicate RPMs"
+  rm -rf /repo/RPMFusion/Packages
+  mv "$stage" /repo/RPMFusion/Packages
   createrepo_c /repo/RPMFusion
-  echo \"RPMFusion: \$(du -sh /repo/RPMFusion | cut -f1)  rpms=\$(find /repo/RPMFusion/Packages -name '*.rpm' | wc -l)\"
-  for p in $pkg_args; do
-    if find /repo/RPMFusion/Packages -name \"\${p}*.rpm\" | grep -q .; then
-      echo \"  OK leaf: \$p\"
+  echo "RPMFusion: $(du -sh /repo/RPMFusion | cut -f1)  rpms=$(find /repo/RPMFusion/Packages -name "*.rpm" | wc -l)"
+  for p in ${PKG_ARGS}; do
+    if find /repo/RPMFusion/Packages -name "${p}*.rpm" | grep -q .; then
+      echo "  OK leaf: $p"
     else
-      echo \"  WARN: no rpm matching \$p\" >&2
+      echo "  WARN: no rpm matching $p" >&2
     fi
   done
-"
+'
 
 {
   echo "RPM Fusion offline inventory — $(date -Is)"

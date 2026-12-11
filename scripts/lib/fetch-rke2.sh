@@ -28,9 +28,9 @@ PKG_FILE="${1:-$ROOT/packages/rke2-extra.txt}"
 RKE2_DIR="$REPO_DIR/RKE2"
 RKE2_MINOR="${RKE2_MINOR:-34}"
 LINUX_MAJOR="${LINUX_MAJOR:-8}"
-RKE2_GPGKEY_URL="${RKE2_GPGKEY_URL:-https://rpm.rancher.io/public.key}"
-RKE2_COMMON_URL="${RKE2_COMMON_URL:-https://rpm.rancher.io/rke2/latest/common/centos/${LINUX_MAJOR}/noarch}"
-RKE2_VERSION_URL="${RKE2_VERSION_URL:-https://rpm.rancher.io/rke2/latest/1.${RKE2_MINOR}/centos/${LINUX_MAJOR}/x86_64}"
+RKE2_CHANNEL="${RKE2_CHANNEL:-latest}"
+RKE2_COMMON_URL="${RKE2_COMMON_URL:-https://rpm.rancher.io/rke2/${RKE2_CHANNEL}/common/centos/${LINUX_MAJOR}/noarch}"
+RKE2_VERSION_URL="${RKE2_VERSION_URL:-https://rpm.rancher.io/rke2/${RKE2_CHANNEL}/1.${RKE2_MINOR}/centos/${LINUX_MAJOR}/x86_64}"
 
 if [[ ! -f "$PKG_FILE" ]]; then
   echo "Package list not found: $PKG_FILE" >&2
@@ -57,15 +57,18 @@ pkg_args="${PKGS[*]}"
 docker exec -u 0 \
   -e "RKE2_COMMON_URL=${RKE2_COMMON_URL}" \
   -e "RKE2_VERSION_URL=${RKE2_VERSION_URL}" \
-  -e "RKE2_GPGKEY_URL=${RKE2_GPGKEY_URL}" \
   -e "RKE2_MINOR=${RKE2_MINOR}" \
   -e "LINUX_MAJOR=${LINUX_MAJOR}" \
   -e "PKG_ARGS=${pkg_args}" \
   "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
+  stage="/repo/RKE2/Packages.staging"
+  repo_tmp="/etc/yum.repos.d/rancher-rke2-airgap-fetch.repo"
+  cleanup() { rm -f "$repo_tmp"; rm -rf "$stage"; }
+  trap cleanup EXIT
 
-  # Temporary repo definition for download only (not left as system default long-term)
-  cat > /etc/yum.repos.d/rancher-rke2-airgap-fetch.repo <<EOF
+  # Temporary repo definition for download only (removed on exit)
+  cat > "$repo_tmp" <<EOF
 [rancher-rke2-common-latest]
 name=Rancher RKE2 Common Latest
 baseurl=${RKE2_COMMON_URL}
@@ -81,22 +84,23 @@ gpgcheck=0
 repo_gpgcheck=0
 EOF
 
-  mkdir -p /repo/RKE2/Packages
-  cd /repo/RKE2/Packages
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cd "$stage"
   # Resolve deps against RHEL offline-capable repos + Rancher (deps may come from BaseOS/AppStream)
+  # shellcheck disable=SC2086
   dnf -y download --resolve --alldeps \
     --setopt=reposdir=/etc/yum.repos.d \
     --enablerepo=rancher-rke2-common-latest \
     --enablerepo=rancher-rke2-1-${RKE2_MINOR}-latest \
     ${PKG_ARGS}
 
-  # Inside host single-quoted bash -lc: use \; (not \\;) so find still gets a terminator
-  find /repo/RKE2 -name "*.rpm" -type f ! -path "/repo/RKE2/Packages/*" \
-    -exec mv -n {} /repo/RKE2/Packages/ \; 2>/dev/null || true
+  find "$stage" -mindepth 2 -name "*.rpm" -type f \
+    -exec mv -n {} "$stage/" \; 2>/dev/null || true
 
   # Keep RKE2-unique packages; drop pure RHEL duplicates already on media
   pruned=0
-  for rpm in /repo/RKE2/Packages/*.rpm; do
+  for rpm in "$stage"/*.rpm; do
     [[ -f "$rpm" ]] || continue
     base=$(basename "$rpm")
     case "$base" in
@@ -110,6 +114,8 @@ EOF
   done
   echo "  pruned $pruned non-rke2 RPMs already in RHEL/EPEL trees"
 
+  rm -rf /repo/RKE2/Packages
+  mv "$stage" /repo/RKE2/Packages
   createrepo_c /repo/RKE2
   echo "RKE2: $(du -sh /repo/RKE2 | cut -f1)  rpms=$(find /repo/RKE2/Packages -name "*.rpm" | wc -l)"
   for p in ${PKG_ARGS}; do
@@ -119,9 +125,6 @@ EOF
       echo "  WARN: no rpm matching $p" >&2
     fi
   done
-
-  # Remove temporary fetch repo so it is not confused with production offline repos
-  rm -f /etc/yum.repos.d/rancher-rke2-airgap-fetch.repo
 '
 
 {

@@ -48,23 +48,42 @@ fi
 
 pkg_args="${PKGS[*]}"
 echo "==> dnf download --resolve --alldeps -> /repo/EPEL/Packages"
-docker exec -u 0 "$CONTAINER_NAME" bash -lc "
+docker exec -u 0 -e "PKG_ARGS=${pkg_args}" "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
-  mkdir -p /repo/EPEL/Packages
-  cd /repo/EPEL/Packages
-  dnf -y download --resolve --alldeps --setopt=reposdir=/etc/yum.repos.d $pkg_args
-  find /repo/EPEL -name '*.rpm' -type f ! -path '/repo/EPEL/Packages/*' \
-    -exec mv -n {} /repo/EPEL/Packages/ \\; 2>/dev/null || true
+  stage="/repo/EPEL/Packages.staging"
+  cleanup() { rm -rf "$stage"; }
+  trap cleanup EXIT
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cd "$stage"
+  # shellcheck disable=SC2086
+  dnf -y download --resolve --alldeps \
+    --setopt=reposdir=/etc/yum.repos.d \
+    --enablerepo=epel \
+    ${PKG_ARGS}
+  find "$stage" -mindepth 2 -name "*.rpm" -type f \
+    -exec mv -n {} "$stage/" \; 2>/dev/null || true
   pruned=0
-  for rpm in /repo/EPEL/Packages/*.rpm; do
-    [[ -f \"\$rpm\" ]] || continue
-    base=\$(basename \"\$rpm\")
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder -name \"\$base\" 2>/dev/null | grep -q .; then
-      rm -f \"\$rpm\"; pruned=\$((pruned+1))
+  for rpm in "$stage"/*.rpm; do
+    [[ -f "$rpm" ]] || continue
+    base=$(basename "$rpm")
+    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder -name "$base" 2>/dev/null | grep -q .; then
+      rm -f "$rpm"; pruned=$((pruned+1))
     fi
   done
-  echo \"  pruned \$pruned RHEL-duplicate RPMs\"
+  echo "  pruned $pruned RHEL-duplicate RPMs"
+  rm -rf /repo/EPEL/Packages
+  mv "$stage" /repo/EPEL/Packages
   createrepo_c /repo/EPEL
-  echo \"EPEL: \$(du -sh /repo/EPEL | cut -f1)  rpms=\$(find /repo/EPEL/Packages -name '*.rpm' | wc -l)\"
-"
+  echo "EPEL: $(du -sh /repo/EPEL | cut -f1)  rpms=$(find /repo/EPEL/Packages -name "*.rpm" | wc -l)"
+'
+
+{
+  echo "EPEL offline inventory — $(date -Is)"
+  echo "Source list: $PKG_FILE"
+  echo "Packages requested: ${PKGS[*]}"
+  echo
+  find "$EPEL_DIR/Packages" -name '*.rpm' -printf '%f\n' 2>/dev/null | sort
+} > "$EPEL_DIR/INVENTORY.txt"
+
 echo "Done. Offline EPEL: $EPEL_DIR"
