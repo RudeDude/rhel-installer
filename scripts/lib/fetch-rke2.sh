@@ -3,6 +3,8 @@
 # Source: https://docs.rke2.io/install/methods  (rpm.rancher.io)
 #
 # Env:
+#   RKE2_VERSION   default v1.34.11+rke2r1  exact release to mirror (rke2-server/agent/common).
+#                  "latest" = newest in the RKE2_MINOR channel (unpinned).
 #   RKE2_MINOR     default 34  (channel 1.34; aligns with Rancher 2.13.x default)
 #   LINUX_MAJOR    default 8   (EL8)
 #   RKE2_CHANNEL   default latest  (or stable if you change base URLs)
@@ -27,6 +29,7 @@ CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 PKG_FILE="${1:-$ROOT/packages/rke2-extra.txt}"
 RKE2_DIR="$REPO_DIR/RKE2"
 RKE2_MINOR="${RKE2_MINOR:-34}"
+RKE2_VERSION="${RKE2_VERSION:-v1.34.11+rke2r1}"
 LINUX_MAJOR="${LINUX_MAJOR:-8}"
 RKE2_GPGKEY_URL="${RKE2_GPGKEY_URL:-https://rpm.rancher.io/public.key}"
 RKE2_COMMON_URL="${RKE2_COMMON_URL:-https://rpm.rancher.io/rke2/latest/common/centos/${LINUX_MAJOR}/noarch}"
@@ -43,7 +46,33 @@ if [[ ${#PKGS[@]} -eq 0 ]]; then
   exit 1
 fi
 
-echo "Packages to fetch from Rancher RKE2 (1.${RKE2_MINOR}, EL${LINUX_MAJOR}): ${PKGS[*]}"
+# Pin: upstream tag v1.34.11+rke2r1 == RPM version 1.34.11~rke2r1. rke2-common is pinned too so
+# --resolve cannot pull a newer common; rke2-selinux has its own versioning and stays unpinned.
+RKE2_RPM_VER=""
+if [[ "$RKE2_VERSION" != latest ]]; then
+  RKE2_RPM_VER="${RKE2_VERSION#v}"
+  tilde='~'
+  RKE2_RPM_VER="${RKE2_RPM_VER/+/$tilde}"
+  if [[ ! "$RKE2_RPM_VER" =~ ^1\.([0-9]+)\.[0-9]+~rke2r[0-9]+$ ]]; then
+    echo "RKE2_VERSION must look like v1.34.11+rke2r1 (or 'latest'); got: $RKE2_VERSION" >&2
+    exit 1
+  fi
+  if [[ "${BASH_REMATCH[1]}" != "$RKE2_MINOR" ]]; then
+    echo "RKE2_VERSION $RKE2_VERSION is not in channel RKE2_MINOR=1.$RKE2_MINOR" >&2
+    exit 1
+  fi
+  pinned=()
+  for p in "${PKGS[@]}" rke2-common; do
+    case "$p" in
+      rke2-selinux*) pinned+=("$p") ;;
+      rke2-*)        pinned+=("${p}-${RKE2_RPM_VER}") ;;
+      *)             pinned+=("$p") ;;
+    esac
+  done
+  mapfile -t PKGS < <(printf '%s\n' "${pinned[@]}" | awk '!seen[$0]++')
+fi
+
+echo "Packages to fetch from Rancher RKE2 (1.${RKE2_MINOR}, EL${LINUX_MAJOR}, version ${RKE2_VERSION}): ${PKGS[*]}"
 echo "  common:  $RKE2_COMMON_URL"
 echo "  version: $RKE2_VERSION_URL"
 mkdir -p "$RKE2_DIR/Packages"
@@ -61,6 +90,7 @@ docker exec -u 0 \
   -e "RKE2_MINOR=${RKE2_MINOR}" \
   -e "LINUX_MAJOR=${LINUX_MAJOR}" \
   -e "PKG_ARGS=${pkg_args}" \
+  -e "RKE2_RPM_VER=${RKE2_RPM_VER}" \
   "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
 
@@ -94,6 +124,18 @@ EOF
   find /repo/RKE2 -name "*.rpm" -type f ! -path "/repo/RKE2/Packages/*" \
     -exec mv -n {} /repo/RKE2/Packages/ \; 2>/dev/null || true
 
+  # Pinned: drop rke2-server/agent/common RPMs of any other version (from earlier runs), so
+  # `dnf install rke2-server` on the target can only resolve the pinned release.
+  if [[ -n "${RKE2_RPM_VER}" ]]; then
+    for rpm in /repo/RKE2/Packages/rke2-{server,agent,common}-*.rpm; do
+      [[ -f "$rpm" ]] || continue
+      case "$(basename "$rpm")" in
+        rke2-*-"${RKE2_RPM_VER}"-*) ;;
+        *) echo "  remove non-pinned $(basename "$rpm")"; rm -f "$rpm" ;;
+      esac
+    done
+  fi
+
   # Keep RKE2-unique packages; drop pure RHEL duplicates already on media
   pruned=0
   for rpm in /repo/RKE2/Packages/*.rpm; do
@@ -126,7 +168,7 @@ EOF
 
 {
   echo "RKE2 offline inventory — $(date -Is)"
-  echo "RKE2_MINOR=1.${RKE2_MINOR}  LINUX_MAJOR=${LINUX_MAJOR}"
+  echo "RKE2_MINOR=1.${RKE2_MINOR}  RKE2_VERSION=${RKE2_VERSION}  LINUX_MAJOR=${LINUX_MAJOR}"
   echo "common:  $RKE2_COMMON_URL"
   echo "version: $RKE2_VERSION_URL"
   echo "Packages requested: ${PKGS[*]}"

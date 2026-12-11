@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Stage third-party CLI tools that have no RHEL/EPEL RPM (pinned upstream release assets).
+#
+# List:   packages/binary-tools.txt   (name version kind sha256 url [member])
+# Output: out/offline-repo/binary-tools/
+#           files/<name>-<version>-<asset>   downloaded assets (sha256-verified)
+#           binary-tools.txt                 copy of the list (the target installer reads this)
+#           SHA256SUMS                       sha256sum -c format, relative to files/
+#           INVENTORY.txt
+#
+# Runs on the build host (curl + sha256sum, no container).
+# Target side: scripts/install-binary-tools.sh.
+#
+#   ./scripts/lib/fetch-binary-tools.sh [list-file]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+# shellcheck source=scripts/lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+if [[ -f "$ROOT/config.env" ]]; then
+  set +u
+  # shellcheck disable=SC1091
+  source "$ROOT/config.env"
+  set -u
+fi
+
+REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
+[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
+LIST="${1:-${BINARY_TOOLS_FILE:-$ROOT/packages/binary-tools.txt}}"
+[[ "$LIST" != /* ]] && LIST="$ROOT/${LIST#./}"
+OUT="$REPO_DIR/binary-tools"
+FILES="$OUT/files"
+
+for t in curl sha256sum; do
+  command -v "$t" >/dev/null 2>&1 || { echo "ERROR: $t required on build host" >&2; exit 1; }
+done
+if [[ ! -f "$LIST" ]]; then
+  echo "Binary tool list not found: $LIST" >&2
+  exit 1
+fi
+
+mapfile -t LINES < <(read_pkg_list "$LIST")
+if [[ ${#LINES[@]} -eq 0 ]]; then
+  echo "No tools listed in $LIST" >&2
+  exit 1
+fi
+
+# Validate the whole list before downloading anything
+declare -A SEEN=()
+bad=0
+for line in "${LINES[@]}"; do
+  read -r name version kind sha url member extra <<<"$line"
+  if [[ -z "${url:-}" || -n "${extra:-}" ]]; then
+    echo "ERROR: expected 5-6 columns (name version kind sha256 url [member]): $line" >&2
+    bad=1; continue
+  fi
+  case "$kind" in
+    bin|tar.gz|zip|helm-plugin) ;;
+    *) echo "ERROR: $name: unknown kind '$kind' (bin | tar.gz | zip | helm-plugin)" >&2; bad=1 ;;
+  esac
+  if [[ -n "${member:-}" && "$kind" != tar.gz && "$kind" != zip ]]; then
+    echo "ERROR: $name: member column only applies to tar.gz / zip" >&2
+    bad=1
+  fi
+  if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: $name: sha256 must be 64 lowercase hex chars (got '$sha')" >&2
+    bad=1
+  fi
+  if [[ "$url" != https://* ]]; then
+    echo "ERROR: $name: url must be https://" >&2
+    bad=1
+  fi
+  if [[ -n "${SEEN[$name]:-}" ]]; then
+    echo "ERROR: duplicate tool name: $name" >&2
+    bad=1
+  fi
+  SEEN[$name]=1
+done
+[[ "$bad" -eq 0 ]] || exit 1
+
+mkdir -p "$FILES"
+declare -A KEEP=()
+: > "$OUT/SHA256SUMS.tmp"
+fail=0
+
+for line in "${LINES[@]}"; do
+  read -r name version kind sha url _ <<<"$line"
+  asset="${name}-${version}-${url##*/}"
+  dest="$FILES/$asset"
+  KEEP[$asset]=1
+
+  if [[ -f "$dest" ]] && [[ "$(sha256sum "$dest" | awk '{print $1}')" == "$sha" ]]; then
+    echo "  OK (cached)  $name $version"
+  else
+    echo "  fetch        $name $version  <- $url"
+    rm -f "$dest.part"
+    if ! curl -fL --retry 3 --retry-delay 2 --proto '=https' --tlsv1.2 -o "$dest.part" "$url"; then
+      echo "ERROR: download failed: $name ($url)" >&2
+      rm -f "$dest.part"; fail=1; continue
+    fi
+    got="$(sha256sum "$dest.part" | awk '{print $1}')"
+    if [[ "$got" != "$sha" ]]; then
+      echo "ERROR: sha256 mismatch for $name $version" >&2
+      echo "  expected $sha" >&2
+      echo "  got      $got" >&2
+      rm -f "$dest.part"; fail=1; continue
+    fi
+    mv -f "$dest.part" "$dest"
+    echo "  OK           $name $version"
+  fi
+  printf '%s  %s\n' "$sha" "$asset" >> "$OUT/SHA256SUMS.tmp"
+done
+
+if [[ "$fail" -ne 0 ]]; then
+  rm -f "$OUT/SHA256SUMS.tmp"
+  echo "ERROR: one or more binary tools failed to download/verify" >&2
+  exit 1
+fi
+
+# Drop assets no longer in the list (old versions)
+for f in "$FILES"/*; do
+  [[ -f "$f" ]] || continue
+  b="$(basename "$f")"
+  if [[ -z "${KEEP[$b]:-}" ]]; then
+    echo "  prune        $b"
+    rm -f "$f"
+  fi
+done
+
+mv -f "$OUT/SHA256SUMS.tmp" "$OUT/SHA256SUMS"
+cp -f "$LIST" "$OUT/binary-tools.txt"
+{
+  echo "Binary tools offline inventory — $(date -Is)"
+  echo "List: ${LIST#"$ROOT"/}"
+  echo
+  for line in "${LINES[@]}"; do
+    read -r name version kind _ url _ <<<"$line"
+    printf '%-12s %-10s %-12s %s\n' "$name" "$version" "$kind" "$url"
+  done
+} > "$OUT/INVENTORY.txt"
+
+echo "Binary tools: $(du -sh "$OUT" | cut -f1)  tools=${#LINES[@]}  -> $OUT"
+echo "  On target: airgap-setup-2-install.sh runs install-binary-tools.sh"

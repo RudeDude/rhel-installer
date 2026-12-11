@@ -11,7 +11,7 @@ REPO_USB=/etc/yum.repos.d/offline-usb.repo
 echo "Local offline mirror: $LOCAL"
 if [[ -d "$LOCAL" ]]; then
   du -sh "$LOCAL" 2>/dev/null || true
-  for d in BaseOS AppStream CodeReadyBuilder EPEL RPMFusion RKE2 python-wheels packages docs scripts ks; do
+  for d in BaseOS AppStream CodeReadyBuilder EPEL RPMFusion RKE2 python-wheels binary-tools packages docs scripts ks; do
     if [[ -e "$LOCAL/$d" ]]; then
       printf '  %-18s %s\n' "$d" "$(du -sh "$LOCAL/$d" 2>/dev/null | awk '{print $1}')"
     else
@@ -38,7 +38,7 @@ echo "Helpers on PATH (/usr/local/sbin):"
 for s in airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh \
          enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh \
          update-target-repo-from-usb.sh airgap-setup-1-copy-mirror.sh \
-         airgap-setup-2-install.sh install-airgap-helpers.sh; do
+         airgap-setup-2-install.sh install-airgap-helpers.sh install-binary-tools.sh; do
   if [[ -e "/usr/local/sbin/$s" ]]; then
     echo "  OK  $s"
   else

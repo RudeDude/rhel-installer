@@ -77,5 +77,6 @@ tar
 gzip
 bzip2
 xz
+zstd
 unzip
 zip

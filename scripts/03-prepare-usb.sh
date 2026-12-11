@@ -558,7 +558,8 @@ do_write() {
     _ts=(airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh
          enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh
          install-airgap-helpers.sh airgap-setup-1-copy-mirror.sh
-         airgap-setup-2-install.sh update-target-repo-from-usb.sh)
+         airgap-setup-2-install.sh update-target-repo-from-usb.sh
+         install-binary-tools.sh)
   fi
   for s in "${_ts[@]}"; do
     if [[ -f "$ROOT/scripts/$s" ]]; then
