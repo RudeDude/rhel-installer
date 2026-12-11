@@ -37,9 +37,10 @@ USB
     ├── BaseOS/
     ├── AppStream/
     ├── CodeReadyBuilder/
-    ├── EPEL/                   # required RPMs: htop, nload, pv, keepassxc, rdesktop
-    ├── RPMFusion/              # ffmpeg, gstreamer codecs (free+nonfree staged)
-    ├── python-wheels/          # pre-staged PyPI wheels (pipx + deps)
+    ├── EPEL/                   # required RPMs: htop, nload, pv, keepassxc, rdesktop, ansible
+    ├── RPMFusion/              # ffmpeg, gstreamer codecs, vlc, exfat (free+nonfree staged)
+    ├── RKE2/                   # Rancher RKE2 RPM mirror (manual dnf install)
+    ├── python-wheels/          # pre-staged PyPI wheels (pipx, numpy, scapy, …)
     ├── ks/ks.cfg
     ├── docs/                   # ROOT-HOME-README, OFFLINE-INSTALL, …
     └── scripts/                # airgap-setup, authorize, update, helpers
@@ -86,11 +87,11 @@ That is what `config.env` / the Dockerfile use after the last fixes. Full RHEL p
 Those are listed in `packages/epel-extra.txt` and pulled with a **targeted** download (not a full EPEL Everything mirror):
 
 ```bash
-# One pass fetches RHEL + EPEL + RPM Fusion + wheels into out/offline-repo/
-./scripts/01-fetch-offline-content.sh    # -> out/offline-repo/{EPEL,RPMFusion,…}/
+# One pass fetches RHEL + EPEL + RPM Fusion + RKE2 + wheels into out/offline-repo/
+./scripts/01-fetch-offline-content.sh    # -> out/offline-repo/{EPEL,RPMFusion,RKE2,…}/
 ```
 
-Treat `out/offline-repo/EPEL/` and `RPMFusion/` as part of the USB offline tree (`LABEL=RHEL8OFFLINE`), same as BaseOS/AppStream/CRB.
+Treat `out/offline-repo/EPEL/`, `RPMFusion/`, and `RKE2/` as part of the USB offline tree (`LABEL=RHEL8OFFLINE`), same as BaseOS/AppStream/CRB.
 
 ## Quick workflow
 
@@ -111,7 +112,7 @@ chmod 600 config.env
 #   KS_ROOT_PASSWORD_HASH='$6$rounds=...'
 
 # --- Build-host pipeline ---
-# 01 Fetch all offline content (RHEL + EPEL + RPM Fusion + wheels + dep check; stops the container)
+# 01 Fetch all offline content (RHEL + EPEL + RPM Fusion + RKE2 + wheels + dep check; stops the container)
 ./scripts/01-fetch-offline-content.sh
 
 # 02 Kickstart + custom installer ISO
@@ -147,9 +148,10 @@ See also `docs/USB-PREPARE-REVIEW.md`.
 2. **Kickstart `%post`** mounts `LABEL=RHEL8OFFLINE`, enables file:// repos (RHEL + required EPEL tree), runs `dnf upgrade` / installs your lists, and can `groupinstall "Server with GUI"`.
 3. **Offline RHEL tree** is a full newest-only (`dnf reposync -n`) mirror of BaseOS + AppStream + CRB — primary security-update channel on the stick.
 4. **Offline EPEL tree** is a **required** targeted RPM set (`htop`, `nload`, `pv`, `keepassxc`, `rdesktop`, …) via `packages/epel-extra.txt`.
-5. **Offline RPM Fusion tree** stages media packages (`ffmpeg`, …) via `packages/rpmfusion-extra.txt` + `./scripts/01-fetch-offline-content.sh` (needs EPEL + CRB).
-6. **Offline Python wheels** are a **required** path for PyPI-only tools (**pipx** has no RHEL/EPEL 8 RPM). List them in `packages/python-extra.txt`, fetch with `./scripts/01-fetch-offline-content.sh`.
-7. **Target first setup (two scripts):** `airgap-setup-1-copy-mirror.sh` (USB→disk), then after unplug `airgap-setup-2-install.sh` (dnf/wheels/GUI from local mirror).
+5. **Offline RPM Fusion tree** stages media/filesystem packages (`ffmpeg`, `vlc`, exFAT, …) via `packages/rpmfusion-extra.txt` + `./scripts/01-fetch-offline-content.sh` (needs EPEL + CRB).
+6. **Offline RKE2 tree** mirrors Rancher RKE2 RPMs (`rke2-server`, `rke2-agent`) via `packages/rke2-extra.txt` into `out/offline-repo/RKE2/` for manual `dnf install` on the target (not auto-installed).
+7. **Offline Python wheels** are a **required** path for PyPI-only tools (**pipx** has no RHEL/EPEL 8 RPM). List them in `packages/python-extra.txt`, fetch with `./scripts/01-fetch-offline-content.sh`.
+8. **Target first setup (two scripts):** `airgap-setup-1-copy-mirror.sh` (USB→disk), then after unplug `airgap-setup-2-install.sh` (dnf/wheels/GUI from local mirror).
 
 Package name notes: `docs/PACKAGE-NOTES.md`.  
 Default installed names (flat RPM + Python lists): `docs/INSTALLED-SOFTWARE-MANIFEST.md`.
@@ -158,29 +160,32 @@ Lists / config:
 
 | What | File / script |
 |------|----------------|
-| RHEL RPMs | `packages/required.txt`, `recommended.txt` |
+| RHEL RPMs (auto-installed) | `packages/required.txt`, `packages/recommended.txt` |
+| RHEL RPMs (manual install) | `packages/available-manual.txt` (verified offline; not auto-installed) |
 | EPEL RPMs | `packages/epel-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
 | RPM Fusion | `packages/rpmfusion-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
+| Rancher RKE2 (manual install) | `packages/rke2-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
 | PyPI / wheels | `packages/python-extra.txt` → `./scripts/01-fetch-offline-content.sh` |
-| Config | `PYTHON_EXTRA_FILE`, `PYTHON_WHEEL_DIR`, `PYTHON_PIP` in `config.env` |
+| Config | `PYTHON_EXTRA_FILE`, `PYTHON_WHEEL_DIR`, `PYTHON_PIP`, `RKE2_MINOR` in `config.env` |
 
-**Adding more packages later:** see **`docs/ADDING-PACKAGES.md`** (RPM vs EPEL vs RPM Fusion vs wheel paths).
+**Adding more packages later:** see **`docs/ADDING-PACKAGES.md`** (RPM vs EPEL vs RPM Fusion vs RKE2 vs wheel paths).
 
 ## Measured space (x86_64, newest-only reposync)
 
 | Content | Measured / typical |
 |---------|---------------------|
 | FIPS installer ISO | ~3.1 GB |
-| BaseOS | ~2.2 GB |
-| AppStream | ~17 GB |
-| CodeReady Builder | ~13 GB |
-| EPEL (targeted required set) | ~0.15 GB |
-| RPM Fusion (ffmpeg + deps, typical) | ~0.05–0.3 GB |
-| Python wheels (pipx + deps) | ~0.001 GB |
-| **Offline tree total** | **~31 GB** (+ EPEL + Fusion + wheels) |
+| BaseOS | ~2.2–4.0 GB |
+| AppStream | ~17–24 GB |
+| CodeReady Builder | ~13–22 GB |
+| EPEL (targeted required set) | ~0.06–0.15 GB |
+| RPM Fusion (ffmpeg/vlc/exfat + deps) | ~0.09–0.3 GB |
+| RKE2 (targeted server/agent mirror) | ~0.06 GB |
+| Python wheels (pipx/numpy/scapy + deps) | ~0.03 GB |
+| **Offline tree total** | **~32–50 GB** (grows as newer RHEL 8.10 errata accumulate) |
 | USB capacity | ~230 GB usable |
 
-Earlier “AppStream 35–55 GB” estimates assumed older/fuller mirrors; with `-n` (newest NEVRA only) ~31 GB total is realistic.
+With `-n` (newest NEVRA only), the full BaseOS + AppStream + CRB + extras tree fits comfortably on a 64–256 GB USB drive.
 
 ## Operational notes from the last bugfix round
 
@@ -212,8 +217,9 @@ rhel-installer/
 ├── README.md
 ├── config.env.example          # copy to config.env (gitignored)
 ├── docs/
-│   ├── OFFLINE-INSTALL.md      # primary air-gap operator guide (copied to USB)
-│   ├── INSTALLED-SOFTWARE-MANIFEST.md  # flat default RPM + Python names
+│   ├── ROOT-HOME-README.md            # canonical target /root/README.md
+│   ├── OFFLINE-INSTALL.md             # detailed air-gap operator reference (copied to USB)
+│   ├── INSTALLED-SOFTWARE-MANIFEST.md # flat default RPM + Python names
 │   ├── ADDING-PACKAGES.md
 │   ├── PACKAGE-NOTES.md
 │   ├── STIG-THIRD-PARTY-TOOLS.md
@@ -221,8 +227,10 @@ rhel-installer/
 ├── packages/
 │   ├── required.txt
 │   ├── recommended.txt
+│   ├── available-manual.txt           # RHEL RPMs verified offline (manual dnf install)
 │   ├── epel-extra.txt
 │   ├── rpmfusion-extra.txt
+│   ├── rke2-extra.txt                 # Rancher RKE2 RPM mirror (manual dnf install)
 │   ├── python-extra.txt
 │   └── groups.txt
 ├── kickstart/
@@ -230,17 +238,24 @@ rhel-installer/
 ├── docker/
 │   └── Dockerfile.reposync
 ├── scripts/
-│   ├── 01-fetch-offline-content.sh    # RHEL+EPEL+Fusion+wheels+check; stops container
+│   ├── 01-fetch-offline-content.sh    # RHEL+EPEL+Fusion+RKE2+wheels+check; stops container
 │   ├── 02-build-kickstart-iso.sh      # generate ks + inject ISO
 │   ├── 03-prepare-usb.sh              # first-time full write
 │   ├── 04-update-usb.sh               # incremental USB content/boot update
-│   ├── lib/                           # implementation helpers for 01–02
+│   ├── status-reposync.sh             # build-host repo/container status snapshot
+│   ├── lib/                           # implementation helpers for 01–04
+│   ├── target-scripts.list            # single source of truth for target-facing scripts
+│   ├── airgap-common.sh               # shared library sourced by target helpers
 │   ├── authorize-offline-usb.sh       # STIG: stop usbguard, allow HID/storage
-│   ├── update-target-repo-from-usb.sh # on target: USB → /var/lib/offline-repos
-│   ├── status-reposync.sh
+│   ├── mount-offline-usb.sh           # mount LABEL=RHEL8OFFLINE (with fallbacks)
+│   ├── enable-offline-repos.sh        # configure offline-local.repo (or USB fallback)
+│   ├── offline-repo-status.sh         # show local mirror/repo/helper status
+│   ├── configure-grub-timeout.sh      # fix STIG GRUB_TIMEOUT=-1
+│   ├── install-airgap-helpers.sh      # install helpers/docs onto target system
 │   ├── airgap-setup-1-copy-mirror.sh  # target step 1: USB → local mirror
-│   └── airgap-setup-2-install.sh     # target step 2: packages from local disk
-└── out/                        # offline-repo (BaseOS/AppStream/CRB/EPEL/RPMFusion/…), ISO, logs
+│   ├── airgap-setup-2-install.sh      # target step 2: packages from local disk
+│   └── update-target-repo-from-usb.sh # on target: USB → /var/lib/offline-repos
+└── out/                        # offline-repo (BaseOS/AppStream/CRB/EPEL/RPMFusion/RKE2/…), ISO, logs
 ```
 
 ## Security
