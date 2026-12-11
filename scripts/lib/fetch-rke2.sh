@@ -77,6 +77,10 @@ EOF
 
   rm -rf "$stage"
   mkdir -p "$stage"
+  # Seed with hardlinks to the current tree so dnf download skips RPMs already present.
+  if [[ -d /repo/RKE2/Packages ]]; then
+    cp -al /repo/RKE2/Packages/. "$stage/"
+  fi
   cd "$stage"
   # Resolve deps against RHEL offline-capable repos + Rancher (deps may come from BaseOS/AppStream)
   # shellcheck disable=SC2086

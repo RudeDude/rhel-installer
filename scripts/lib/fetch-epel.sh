@@ -46,6 +46,13 @@ docker exec -u 0 -e "PKG_ARGS=${pkg_args}" "$CONTAINER_NAME" bash -lc '
   trap cleanup EXIT
   rm -rf "$stage"
   mkdir -p "$stage"
+  # Seed the stage with hardlinks to the current tree. dnf download skips RPMs
+  # already present, so re-runs only fetch what changed. Nothing is dropped
+  # either: fetch-rpmfusion.sh and fetch-rke2.sh delete their copy of any RPM
+  # already in EPEL, so pruning EPEL alone could strand their shared deps.
+  if [[ -d /repo/EPEL/Packages ]]; then
+    cp -al /repo/EPEL/Packages/. "$stage/"
+  fi
   cd "$stage"
   # shellcheck disable=SC2086
   dnf -y download --resolve --alldeps \

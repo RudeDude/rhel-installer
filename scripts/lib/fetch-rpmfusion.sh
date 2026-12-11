@@ -50,6 +50,10 @@ docker exec -u 0 \
   trap cleanup EXIT
   rm -rf "$stage"
   mkdir -p "$stage"
+  # Seed with hardlinks to the current tree so dnf download skips RPMs already present.
+  if [[ -d /repo/RPMFusion/Packages ]]; then
+    cp -al /repo/RPMFusion/Packages/. "$stage/"
+  fi
   cd "$stage"
   repo_args=(--enablerepo=epel --enablerepo=rpmfusion-free*)
   if [[ "${RPMFUSION_SKIP_NONFREE:-0}" != "1" ]]; then
