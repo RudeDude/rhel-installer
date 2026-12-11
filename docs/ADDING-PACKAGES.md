@@ -108,13 +108,17 @@ dnf info rsync openssh-server
      INVENTORY.txt
    ```
 
+   `Packages/` holds exactly what the list needs beyond the RHEL and EPEL trees: deps
+   already there are not downloaded again, RPMs already in `Packages/` are reused, and
+   ones the list no longer needs (older versions) are dropped.
+
 3. Push to USB: `sudo ./scripts/04-update-usb.sh --repos --device /dev/sdX`
 4. On the target (after local mirror copy): `sudo dnf install ffmpeg`  
    (or re-run `airgap-setup-2-install.sh` which installs `rpmfusion-extra.txt`)
 
 Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfree release repos.
 Turning it on later removes the nonfree release from the container, and the next fetch
-rebuilds `RPMFusion/Packages` from scratch so earlier nonfree RPMs do not carry over.
+drops nonfree RPMs from `RPMFusion/Packages`.
 
 ## C. Add a Python package with no RPM (pipx, …) — pre-staged wheels
 
