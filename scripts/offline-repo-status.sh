@@ -35,10 +35,22 @@ done
 
 echo
 echo "Helpers on PATH (/usr/local/sbin):"
-for s in airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh \
-         enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh \
-         update-target-repo-from-usb.sh airgap-setup-1-copy-mirror.sh \
-         airgap-setup-2-install.sh install-airgap-helpers.sh; do
+_LIST=""
+for _cand in /usr/local/share/airgap/scripts/target-scripts.list "$LOCAL/scripts/target-scripts.list"; do
+  if [[ -f "$_cand" ]]; then
+    _LIST="$_cand"
+    break
+  fi
+done
+if [[ -n "$_LIST" ]]; then
+  mapfile -t _HELPERS < <(sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$_LIST")
+else
+  _HELPERS=(airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh
+            enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh
+            install-airgap-helpers.sh airgap-setup-1-copy-mirror.sh
+            airgap-setup-2-install.sh update-target-repo-from-usb.sh)
+fi
+for s in "${_HELPERS[@]}"; do
   if [[ -e "/usr/local/sbin/$s" ]]; then
     echo "  OK  $s"
   else

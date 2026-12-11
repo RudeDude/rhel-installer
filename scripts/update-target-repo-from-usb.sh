@@ -14,13 +14,11 @@
 #   USB_REPO_LABEL   default RHEL8OFFLINE
 #   USB_MNT          default /mnt/rhel8offline
 #   LOCAL_REPO_ROOT  default /var/lib/offline-repos
-#   MOUNT_RW=1       mount USB read-write (default: ro is fine for copy)
 set -euo pipefail
 
 LABEL="${USB_REPO_LABEL:-RHEL8OFFLINE}"
 USB_MNT="${USB_MNT:-/mnt/rhel8offline}"
 LOCAL_REPO_ROOT="${LOCAL_REPO_ROOT:-/var/lib/offline-repos}"
-REPO_FILE_LOCAL="/etc/yum.repos.d/offline-local.repo"
 
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "Run as root" >&2
@@ -65,11 +63,7 @@ rsync -aH --info=progress2 --delete \
   "$USB_MNT"/ "$LOCAL_REPO_ROOT"/
 
 airgap_log "STEP helpers: refresh from local mirror"
-if [[ -x "$LOCAL_REPO_ROOT/scripts/install-airgap-helpers.sh" ]]; then
-  bash "$LOCAL_REPO_ROOT/scripts/install-airgap-helpers.sh" "$LOCAL_REPO_ROOT" || true
-elif [[ -x /usr/local/sbin/install-airgap-helpers.sh ]]; then
-  /usr/local/sbin/install-airgap-helpers.sh "$LOCAL_REPO_ROOT" || true
-fi
+airgap_install_helpers_from "$LOCAL_REPO_ROOT"
 
 # Re-source common after helper refresh (updated library may be on disk)
 if [[ -f /usr/local/share/airgap/scripts/airgap-common.sh ]]; then
@@ -91,6 +85,10 @@ echo "  Root guide: /root/README.md"
 echo "  sudo dnf --refresh list updates | head"
 echo "  sudo dnf upgrade"
 echo "  sudo dnf install <package>"
+if [[ -f "$LOCAL_REPO_ROOT/python-wheels/requirements.txt" ]]; then
+  echo "  # If Python wheels changed:"
+  echo "  python3.11 -m pip install --no-index --find-links=$LOCAL_REPO_ROOT/python-wheels -r $LOCAL_REPO_ROOT/python-wheels/requirements.txt"
+fi
 echo
 echo "Note: 'system not registered' messages from subscription-manager are expected offline and harmless."
 echo "USB may be unmounted: sudo umount $USB_MNT"

@@ -52,36 +52,6 @@ fi
 
 export USB_MNT USB_REPO_LABEL="$LABEL" LOCAL_REPO_ROOT
 
-install_helpers_from() {
-  local src="$1"
-  if [[ -x "$src/scripts/install-airgap-helpers.sh" ]]; then
-    bash "$src/scripts/install-airgap-helpers.sh" "$src" || true
-  elif [[ -x /usr/local/sbin/install-airgap-helpers.sh ]]; then
-    /usr/local/sbin/install-airgap-helpers.sh "$src" || true
-  else
-    airgap_log "WARN: install-airgap-helpers.sh not found; minimal helper copy from $src"
-    mkdir -p /usr/local/sbin /usr/local/share/airgap/scripts /root/airgap-docs
-    local s list="$src/scripts/target-scripts.list"
-    if [[ -f "$list" ]]; then
-      while IFS= read -r s || [[ -n "$s" ]]; do
-        s="${s%%#*}"; s="$(echo "$s" | tr -d '[:space:]')"
-        [[ -n "$s" && -f "$src/scripts/$s" ]] || continue
-        cp -a "$src/scripts/$s" /usr/local/sbin/
-        cp -a "$src/scripts/$s" /usr/local/share/airgap/scripts/
-        chmod 755 "/usr/local/sbin/$s" "/usr/local/share/airgap/scripts/$s"
-      done < "$list"
-    fi
-    # Always try common library
-    if [[ -f "$src/scripts/airgap-common.sh" ]]; then
-      cp -a "$src/scripts/airgap-common.sh" /usr/local/sbin/
-      cp -a "$src/scripts/airgap-common.sh" /usr/local/share/airgap/scripts/
-      chmod 755 /usr/local/sbin/airgap-common.sh /usr/local/share/airgap/scripts/airgap-common.sh
-    fi
-    [[ -d "$src/docs" ]] && cp -a "$src/docs"/. /root/airgap-docs/ 2>/dev/null || true
-    [[ -f "$src/docs/ROOT-HOME-README.md" ]] && cp -a "$src/docs/ROOT-HOME-README.md" /root/README.md
-  fi
-}
-
 echo
 echo "############################################################"
 echo "# Step 1/2: copy offline mirror USB → local disk            #"
@@ -103,10 +73,10 @@ fi
 
 # --- sub-step: helpers from USB ---
 airgap_log "STEP helpers: install from USB (early)"
-install_helpers_from "$USB_MNT"
-# Re-resolve common after install (sbin/share now populated)
-AIRGAP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+airgap_install_helpers_from "$USB_MNT"
+# Re-source common after install (clear include guard so updated copy actually loads)
 if [[ -f /usr/local/share/airgap/scripts/airgap-common.sh ]]; then
+  _AIRGAP_COMMON_LOADED=
   # shellcheck disable=SC1091
   source /usr/local/share/airgap/scripts/airgap-common.sh
 fi
@@ -146,7 +116,7 @@ du -sh "$LOCAL_REPO_ROOT" "$LOCAL_REPO_ROOT"/* 2>/dev/null | head -20
 
 # --- sub-step: helpers from local ---
 airgap_log "STEP helpers: re-install from local mirror (step 2 must not need USB)"
-install_helpers_from "$LOCAL_REPO_ROOT"
+airgap_install_helpers_from "$LOCAL_REPO_ROOT"
 
 # --- sub-step: permanent local dnf ---
 airgap_log "STEP enable-repos (permanent): file://${LOCAL_REPO_ROOT}/..."

@@ -134,6 +134,6 @@ rm -f /etc/motd.d/99-offline-repos 2>/dev/null || true
 
 echo "==> Helpers installed under $SBIN"
 ls -1 "$SBIN"/airgap-common.sh "$SBIN"/authorize* "$SBIN"/mount-offline* \
-  "$SBIN"/enable-offline* "$SBIN"/offline-repo* "$SBIN"/airgap-setup* \
-  "$SBIN"/update-target* "$SBIN"/install-airgap* 2>/dev/null || true
+  "$SBIN"/enable-offline* "$SBIN"/offline-repo* "$SBIN"/configure-grub* \
+  "$SBIN"/airgap-setup* "$SBIN"/update-target* "$SBIN"/install-airgap* 2>/dev/null || true
 echo "==> Docs: /root/README.md  |  $ROOT_DOCS"
