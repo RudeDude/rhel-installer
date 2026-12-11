@@ -15,6 +15,11 @@ set -euo pipefail
 _ENSURE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$_ENSURE_ROOT"
 
+# Preserve caller-provided skip flags (e.g. CLI options from 01-fetch-offline-content.sh)
+# so sourcing config.env cannot overwrite them.
+_CALLER_SKIP_EPEL="${SKIP_EPEL:-}"
+_CALLER_SKIP_RPMFUSION="${SKIP_RPMFUSION:-}"
+
 if [[ -f "$_ENSURE_ROOT/config.env" ]]; then
   set +u
   # shellcheck disable=SC1091
@@ -29,8 +34,8 @@ SYNC_REPOS="${SYNC_REPOS:-rhel-8-for-x86_64-baseos-rpms rhel-8-for-x86_64-appstr
 CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 FORCE_CONTAINER_SETUP="${FORCE_CONTAINER_SETUP:-0}"
 RECREATE_CONTAINER="${RECREATE_CONTAINER:-0}"
-SKIP_EPEL="${SKIP_EPEL:-0}"
-SKIP_RPMFUSION="${SKIP_RPMFUSION:-0}"
+SKIP_EPEL="${_CALLER_SKIP_EPEL:-${SKIP_EPEL:-0}}"
+SKIP_RPMFUSION="${_CALLER_SKIP_RPMFUSION:-${SKIP_RPMFUSION:-0}}"
 RPMFUSION_SKIP_NONFREE="${RPMFUSION_SKIP_NONFREE:-0}"
 RPMFUSION_FREE_URL="${RPMFUSION_FREE_URL:-https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-8.noarch.rpm}"
 RPMFUSION_NONFREE_URL="${RPMFUSION_NONFREE_URL:-https://mirrors.rpmfusion.org/nonfree/el/rpmfusion-nonfree-release-8.noarch.rpm}"
@@ -47,8 +52,9 @@ export RH_ORG_ID="${RH_ORG_ID:-}" RH_ACTIVATION_KEY="${RH_ACTIVATION_KEY:-}"
 # --- Image ---
 if [[ -f "$_ENSURE_ROOT/docker/Dockerfile.reposync" ]]; then
   if ! docker image inspect "$HELPER_TAG" >/dev/null 2>&1; then
-    echo "==> Building helper image $HELPER_TAG (first time)"
-    docker build -t "$HELPER_TAG" -f "$_ENSURE_ROOT/docker/Dockerfile.reposync" "$_ENSURE_ROOT/docker"
+    echo "==> Building helper image $HELPER_TAG from $REPOSYNC_IMAGE (first time)"
+    docker build --build-arg "BASE_IMAGE=${REPOSYNC_IMAGE}" \
+      -t "$HELPER_TAG" -f "$_ENSURE_ROOT/docker/Dockerfile.reposync" "$_ENSURE_ROOT/docker"
   fi
   RUN_IMAGE="$HELPER_TAG"
 else
@@ -83,6 +89,12 @@ else
     -e "RH_ORG_ID=${RH_ORG_ID}" \
     -e "RH_ACTIVATION_KEY=${RH_ACTIVATION_KEY}" \
     "$RUN_IMAGE" sleep infinity
+fi
+
+_mounted_repo="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/repo"}}{{.Source}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+if [[ -n "$_mounted_repo" && "$_mounted_repo" != "$REPO_DIR" ]]; then
+  echo "WARN: container $CONTAINER_NAME mounts /repo from $_mounted_repo (expected $REPO_DIR)." >&2
+  echo "      Run with RECREATE_CONTAINER=1 to rebind /repo." >&2
 fi
 
 # --- RHSM + redhat.repo (once unless forced / unregistered) ---
@@ -172,7 +184,6 @@ docker exec -u 0 \
   "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
   to_install=()
-  have_epel_url=0
 
   for p in dnf-plugins-core yum-utils createrepo_c rsync findutils; do
     rpm -q "$p" >/dev/null 2>&1 || to_install+=("$p")
@@ -182,7 +193,6 @@ docker exec -u 0 \
   [[ "${SKIP_EPEL}" != "1" || "${SKIP_RPMFUSION}" != "1" ]] && want_epel=1
   if [[ "$want_epel" -eq 1 ]] && ! rpm -q epel-release >/dev/null 2>&1; then
     to_install+=("${EPEL_RELEASE_URL}")
-    have_epel_url=1
   fi
 
   if [[ "${SKIP_RPMFUSION}" != "1" ]]; then
@@ -222,8 +232,11 @@ docker exec -u 0 \
   if [[ "$hours" == "0" ]]; then
     echo "==> METADATA_REFRESH_HOURS=0 — dnf makecache --refresh"
     dnf clean expire-cache >/dev/null 2>&1 || true
-    dnf makecache --refresh || true
-    date -Is > "$METADATA_MARKER"
+    if dnf makecache --refresh; then
+      date -Is > "$METADATA_MARKER"
+    else
+      echo "WARN: dnf makecache --refresh failed; leaving metadata timestamp unset" >&2
+    fi
     exit 0
   fi
   need=1
@@ -240,8 +253,11 @@ docker exec -u 0 \
   fi
   if [[ $need -eq 1 ]]; then
     dnf clean expire-cache >/dev/null 2>&1 || true
-    dnf makecache --refresh || true
-    date -Is > "$METADATA_MARKER"
+    if dnf makecache --refresh; then
+      date -Is > "$METADATA_MARKER"
+    else
+      echo "WARN: dnf makecache --refresh failed; leaving metadata timestamp unset" >&2
+    fi
   fi
 '
 
