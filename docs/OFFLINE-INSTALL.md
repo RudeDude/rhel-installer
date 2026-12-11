@@ -60,7 +60,7 @@ sudo airgap-setup-2-install.sh
 # or: sudo bash /var/lib/offline-repos/scripts/airgap-setup-2-install.sh
 ```
 
-`dnf upgrade` + packages + EPEL + pipx wheels + Server with GUI from **local disk only**.
+`dnf upgrade` + packages + EPEL + RPM Fusion + Python wheels + Server with GUI from **local disk only**.
 
 Optional env vars:
 
@@ -69,6 +69,8 @@ Optional env vars:
 | `LOCAL_REPO_ROOT` | `/var/lib/offline-repos` | Where to store / read the mirror |
 | `USB_REPO_LABEL` | `RHEL8OFFLINE` | USB filesystem label (step 1) |
 | `SKIP_REPO_COPY=1` | off | Step 1: skip rsync if local mirror looks complete |
+| `INCLUDE_RECOMMENDED` | `yes` | Step 2: set `no` to skip `recommended.txt` |
+| `KS_WANT_GUI` | `yes` | Step 2: set `no` to skip `Server with GUI` |
 
 Example:
 
@@ -124,7 +126,8 @@ python3.11 -m pip install --no-index \
 /mnt/rhel8offline/   (or LABEL=RHEL8OFFLINE)
   BaseOS/  AppStream/  CodeReadyBuilder/
   EPEL/
-  RPMFusion/            # ffmpeg, codecs (from 01-fetch-offline-content.sh)
+  RPMFusion/            # ffmpeg, codecs, vlc, exfat (from 01-fetch-offline-content.sh)
+  RKE2/                 # Rancher RKE2 RPMs (manual install: dnf install rke2-server)
   python-wheels/
   packages/
   docs/                 # ROOT-HOME-README, OFFLINE-INSTALL, ADDING-PACKAGES, …
@@ -140,7 +143,7 @@ python3.11 -m pip install --no-index \
 ### On the connected build host
 
 ```bash
-# 1) Refresh offline content (RHEL + EPEL + RPM Fusion + wheels + dep check)
+# 1) Refresh offline content (RHEL + EPEL + RPM Fusion + RKE2 + wheels + dep check)
 ./scripts/01-fetch-offline-content.sh
 
 # 2) Push to existing USB (keeps data partition; does not wipe stick)
@@ -176,7 +179,7 @@ Full detail: `docs/ADDING-PACKAGES.md` on the media / local mirror; operator ind
 ## 6. Build-host pipeline (connected machine only)
 
 ```text
-01-fetch-offline-content.sh   # RHEL + EPEL + RPM Fusion + wheels + check; stops the container (keeps container)
+01-fetch-offline-content.sh   # RHEL + EPEL + RPM Fusion + RKE2 + wheels + check; stops the container (keeps container)
 02-build-kickstart-iso.sh     # generate ks.cfg + inject custom ISO
 03-prepare-usb.sh             # first-time full write only
 04-update-usb.sh              # later incremental USB updates
@@ -194,7 +197,7 @@ Use `--keep-running` to leave it up, or `--remove-container` / `RECREATE_CONTAIN
 |---------|--------|
 | **dmesg: device is not authorized for usage** | `sudo authorize-offline-usb.sh` then re-insert USB; check `lsblk` / `blkid -L RHEL8OFFLINE` |
 | USB not in `lsblk` | Same as above; also `dmesg \| tail -50`, `systemctl status usbguard` |
-| dnf tries to use network | `sudo enable-offline-repos.sh`; ensure only `offline-local*.repo` is enabled |
+| dnf tries to use network | `sudo enable-offline-repos.sh`; ensure only `offline-local.repo` is enabled |
 | No packages found | `sudo offline-repo-status.sh`; confirm BaseOS/AppStream under `/var/lib/offline-repos` |
 | htop missing | EPEL tree must exist under local mirror |
 | ffmpeg missing | RPMFusion tree + `01-fetch-offline-content.sh`; check `offline-repo-status.sh` |

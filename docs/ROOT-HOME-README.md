@@ -63,7 +63,7 @@ sudo dnf upgrade
 ```
 
 Repo file: `/etc/yum.repos.d/offline-local.repo`  
-(`file:///var/lib/offline-repos/{BaseOS,AppStream,CodeReadyBuilder,EPEL}`)
+(`file:///var/lib/offline-repos/{BaseOS,AppStream,CodeReadyBuilder,EPEL,RPMFusion,RKE2}`)
 
 “System not registered” from subscription-manager is **expected offline** and harmless.
 
@@ -119,7 +119,7 @@ All under **`/usr/local/sbin/`** (on `PATH` for root). Also kept under
 |---------|---------|
 | `airgap-common.sh` | Shared library sourced by target helpers (not run alone) |
 | `authorize-offline-usb.sh` | USBGuard off + authorize HID/storage |
-| `mount-offline-usb.sh` | `mount -L RHEL8OFFLINE` helper |
+| `mount-offline-usb.sh` | Mount offline USB (probes LABEL, UUID, PARTLABEL, and USB content) |
 | `enable-offline-repos.sh` | Point dnf at **local** mirror (or USB if no local yet) |
 | `offline-repo-status.sh` | Show mirror paths/sizes + helper/doc presence |
 | `update-target-repo-from-usb.sh` | Incremental USB → local mirror sync + helper refresh |
@@ -172,6 +172,7 @@ then trust with fapolicyd — see **`STIG-THIRD-PARTY-TOOLS.md`**.
 /root/airgap-packages/available-manual.txt   # on mirror only; dnf install yourself
 /root/airgap-packages/recommended.txt        # includes ansible-core
 /root/airgap-packages/epel-extra.txt         # includes ansible (collections)
+/root/airgap-packages/rpmfusion-extra.txt    # ffmpeg, gstreamer codecs, vlc, exfat
 /root/airgap-packages/rke2-extra.txt         # mirrored only — dnf install rke2-server|agent
 /root/airgap-packages/python-extra.txt
 /root/airgap-packages/groups.txt
@@ -185,7 +186,7 @@ then trust with fapolicyd — see **`STIG-THIRD-PARTY-TOOLS.md`**.
 
 ```text
 /var/lib/offline-repos/
-  BaseOS/  AppStream/  CodeReadyBuilder/  EPEL/
+  BaseOS/  AppStream/  CodeReadyBuilder/  EPEL/  RPMFusion/  RKE2/
   python-wheels/
   packages/  docs/  scripts/  ks/
   OFFLINE-INSTALL.md
@@ -211,11 +212,12 @@ then trust with fapolicyd — see **`STIG-THIRD-PARTY-TOOLS.md`**.
 | No USB keyboard | Same; USBGuard must be stopped |
 | `dnf` wants network | `sudo enable-offline-repos.sh` |
 | Missing htop etc. | Need EPEL under local mirror |
-| Missing pipx | Need `python-wheels/` + python3.11 |
+| Missing ffmpeg / vlc / exfat | Need RPMFusion under local mirror (`offline-repo-status.sh`) |
+| Missing pipx / Python wheels | Need `python-wheels/` + python3.11 |
 | Disk full during copy | Free ~35GB+ or `LOCAL_REPO_ROOT=/big/fs` |
 | Helpers/docs missing | `sudo install-airgap-helpers.sh /var/lib/offline-repos` (or USB path) |
 | GRUB kernel menu never auto-boots | STIG often sets `GRUB_TIMEOUT=-1`. Run: `sudo configure-grub-timeout.sh` (default 5s), then reboot |
-| `mount -L RHEL8OFFLINE` fails; only small parts | Offline-repo partition missing. Build host: reimage with `03-prepare-usb` (08 never rewrites partitions). Or mount UUID from `blkid` |
+| `mount -L RHEL8OFFLINE` fails; only small parts | Offline-repo partition missing. Build host: reimage with `03-prepare-usb` (`04-update-usb` never rewrites partitions). Or mount UUID from `blkid` |
 
 ---
 
