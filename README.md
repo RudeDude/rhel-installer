@@ -266,3 +266,4 @@ rhel-installer/
 - Treat the finished USB as sensitive (full OS content + errata + kickstart credentials).
 - `01-fetch-offline-content.sh` stops the `rhel8-reposync` container when finished (keeps it for faster re-runs)
   (use `--keep-running` to leave it running).
+
