@@ -3,8 +3,7 @@
 # Staged under: out/offline-repo/RPMFusion/
 #
 # Prerequisites on the build host container:
-#   ./scripts/01-fetch-offline-content.sh   # RHEL + CRB
-#   ./scripts/01-fetch-offline-content.sh   # EPEL (RPM Fusion depends on EPEL)
+#   ./scripts/01-fetch-offline-content.sh   # handles RHEL + CRB + EPEL + RPM Fusion in one pass
 #
 # Confirm names: dnf search <name>  (with rpmfusion-free / rpmfusion-nonfree enabled)
 #

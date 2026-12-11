@@ -18,7 +18,7 @@ gnome-terminal
 gnome-system-monitor
 
 # --- Media (RHEL AppStream / CRB) ---
-# ffmpeg + some GStreamer codecs are NOT in RHEL CDN — see packages/epel-extra.txt
+# ffmpeg + some GStreamer codecs are NOT in RHEL CDN — see packages/rpmfusion-extra.txt
 gstreamer1-plugins-base
 gstreamer1-plugins-good
 gstreamer1-plugins-good-gtk
