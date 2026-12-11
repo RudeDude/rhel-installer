@@ -23,7 +23,7 @@ TEMPLATE="$ROOT/kickstart/ks.cfg.template"
 mkdir -p "$OUT_DIR"
 
 : "${KS_HOSTNAME:=rhel8-airgap}"
-: "${KS_TIMEZONE:=America/New_York}"
+: "${KS_TIMEZONE:=UTC}"
 : "${KS_DISK:=sda}"
 : "${KS_USER_NAME:=admin}"
 : "${KS_USER_GECOS:=Local Admin}"
@@ -34,7 +34,11 @@ mkdir -p "$OUT_DIR"
 : "${USB_REPO_LABEL:=RHEL8OFFLINE}"
 : "${KS_INSTALL_MODE:=liveimg}"
 : "${KS_WANT_GUI:=yes}"
-: "${KS_ENV_GROUP:=graphical-server-environment}"
+if [[ "${KS_WANT_GUI,,}" == "yes" || "$KS_WANT_GUI" == "1" ]]; then
+  : "${KS_ENV_GROUP:=graphical-server-environment}"
+else
+  : "${KS_ENV_GROUP:=server-product-environment}"
+fi
 # STIG images often use GRUB_TIMEOUT=-1 (wait forever); default to 5s auto-boot
 : "${KS_GRUB_TIMEOUT:=5}"
 
@@ -87,16 +91,28 @@ else
 harddrive --partition=/dev/disk/by-label/${USB_REPO_LABEL} --dir=/
 repo --name=\"AppStream\" --baseurl=file:///run/install/repo/AppStream
 "
+  EXTRA_GROUPS=""
+  if [[ -f "$ROOT/packages/groups.txt" ]]; then
+    while IFS= read -r grp; do
+      [[ -n "$grp" ]] || continue
+      # Environment group is already emitted via @^${KS_ENV_GROUP}
+      [[ "$grp" == "$KS_ENV_GROUP" || "$grp" == "@^$KS_ENV_GROUP" ]] && continue
+      if [[ "$grp" != @* ]]; then
+        grp="@${grp}"
+      fi
+      EXTRA_GROUPS+="${grp}"$'\n'
+    done < <(read_pkg_list "$ROOT/packages/groups.txt")
+  fi
   KS_PACKAGES_BLOCK="%packages
 @^${KS_ENV_GROUP}
-__PACKAGE_PLACEHOLDER__
+${EXTRA_GROUPS}__PACKAGE_PLACEHOLDER__
 dnf-plugins-core
 %end
 "
 fi
 
 PKG_LINES="$(read_pkg_list "$ROOT/packages/required.txt")"
-if [[ "$INCLUDE_RECOMMENDED" == "yes" ]]; then
+if [[ "${INCLUDE_RECOMMENDED,,}" == "yes" || "$INCLUDE_RECOMMENDED" == "1" ]]; then
   PKG_LINES+=$'\n'"$(read_pkg_list "$ROOT/packages/recommended.txt")"
 fi
 
@@ -105,67 +121,67 @@ mapfile -t PKG_ARR < <(echo "$PKG_LINES" | sed '/^$/d' | sort -u)
 POST_PKG_LIST="${PKG_ARR[*]}"
 PKG_NL="$(printf '%s\n' "${PKG_ARR[@]}")"
 
-cp "$TEMPLATE" "$KS_OUT"
+# Single Python pass to render template + embed core helpers/README (available pre-USB)
+export ROOT KS_OUT TEMPLATE \
+  KS_INSTALL_MODE USB_REPO_LABEL KS_TIMEZONE KS_HOSTNAME \
+  KS_ROOT_PASSWORD_HASH KS_USER_NAME KS_USER_PASSWORD_HASH KS_USER_GECOS \
+  KS_NETWORK_LINE KS_STORAGE_BLOCK KS_BOOTLOADER_LINE \
+  KS_INSTALL_SOURCE_BLOCK KS_PACKAGES_BLOCK \
+  KS_ENABLE_FIPS KS_WANT_GUI KS_GRUB_TIMEOUT POST_PKG_LIST PKG_NL
 
-replace() {
-  local key="$1" val="$2" file="$3"
-  python3 - "$key" "$val" "$file" <<'PY'
-import sys
-key, val, path = sys.argv[1], sys.argv[2], sys.argv[3]
-text = open(path, encoding="utf-8").read()
-if key not in text and key != "__PACKAGE_PLACEHOLDER__":
-    # still write
-    pass
-text = text.replace(key, val)
-open(path, "w", encoding="utf-8").write(text)
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+root = Path(os.environ["ROOT"])
+text = Path(os.environ["TEMPLATE"]).read_text(encoding="utf-8")
+
+scalars = [
+    ("__KS_INSTALL_MODE__", os.environ["KS_INSTALL_MODE"]),
+    ("__USB_REPO_LABEL__", os.environ["USB_REPO_LABEL"]),
+    ("__KS_TIMEZONE__", os.environ["KS_TIMEZONE"]),
+    ("__KS_HOSTNAME__", os.environ["KS_HOSTNAME"]),
+    ("__KS_ROOT_PASSWORD_HASH__", os.environ["KS_ROOT_PASSWORD_HASH"]),
+    ("__KS_USER_NAME__", os.environ["KS_USER_NAME"]),
+    ("__KS_USER_PASSWORD_HASH__", os.environ["KS_USER_PASSWORD_HASH"]),
+    ("__KS_USER_GECOS__", os.environ["KS_USER_GECOS"]),
+    ("__KS_NETWORK_LINE__", os.environ["KS_NETWORK_LINE"]),
+    ("__KS_STORAGE_BLOCK__", os.environ["KS_STORAGE_BLOCK"]),
+    ("__KS_BOOTLOADER_LINE__", os.environ["KS_BOOTLOADER_LINE"]),
+    ("__KS_INSTALL_SOURCE_BLOCK__", os.environ["KS_INSTALL_SOURCE_BLOCK"]),
+    ("__KS_PACKAGES_BLOCK__", os.environ["KS_PACKAGES_BLOCK"]),
+    ("__KS_ENABLE_FIPS__", os.environ["KS_ENABLE_FIPS"]),
+    ("__KS_WANT_GUI__", os.environ["KS_WANT_GUI"]),
+    ("__KS_GRUB_TIMEOUT__", os.environ["KS_GRUB_TIMEOUT"]),
+    ("__KS_POST_PACKAGE_LIST__", os.environ["POST_PKG_LIST"]),
+    ("__PACKAGE_PLACEHOLDER__", os.environ["PKG_NL"]),
+]
+for key, val in scalars:
+    text = text.replace(key, val)
+
+embeds = [
+    ("__EMBED_AIRGAP_COMMON_SCRIPT__", root / "scripts/airgap-common.sh",
+     "#!/bin/bash\necho 'airgap-common.sh missing at image build time' >&2"),
+    ("__EMBED_AUTHORIZE_SCRIPT__", root / "scripts/authorize-offline-usb.sh",
+     "#!/bin/bash\necho 'authorize-offline-usb.sh missing at image build time' >&2"),
+    ("__EMBED_MOUNT_SCRIPT__", root / "scripts/mount-offline-usb.sh",
+     "#!/bin/bash\necho 'mount-offline-usb.sh missing at image build time' >&2"),
+    ("__EMBED_ENABLE_SCRIPT__", root / "scripts/enable-offline-repos.sh",
+     "#!/bin/bash\necho 'enable-offline-repos.sh missing at image build time' >&2"),
+    ("__EMBED_STATUS_SCRIPT__", root / "scripts/offline-repo-status.sh",
+     "#!/bin/bash\necho 'offline-repo-status.sh missing at image build time' >&2"),
+    ("__EMBED_GRUB_TIMEOUT_SCRIPT__", root / "scripts/configure-grub-timeout.sh",
+     "#!/bin/bash\necho 'configure-grub-timeout.sh missing at image build time' >&2"),
+    ("__EMBED_ROOT_README__", root / "docs/ROOT-HOME-README.md",
+     "# See docs/OFFLINE-INSTALL.md on the USB media"),
+]
+for key, path, stub in embeds:
+    val = path.read_text(encoding="utf-8").rstrip("\n") if path.is_file() else stub
+    text = text.replace(key, val)
+
+out_path = Path(os.environ["KS_OUT"])
+out_path.write_text(text, encoding="utf-8")
 PY
-}
-
-replace "__KS_INSTALL_MODE__" "$KS_INSTALL_MODE" "$KS_OUT"
-replace "__USB_REPO_LABEL__" "$USB_REPO_LABEL" "$KS_OUT"
-replace "__KS_TIMEZONE__" "$KS_TIMEZONE" "$KS_OUT"
-replace "__KS_HOSTNAME__" "$KS_HOSTNAME" "$KS_OUT"
-replace "__KS_ROOT_PASSWORD_HASH__" "$KS_ROOT_PASSWORD_HASH" "$KS_OUT"
-replace "__KS_USER_NAME__" "$KS_USER_NAME" "$KS_OUT"
-replace "__KS_USER_PASSWORD_HASH__" "$KS_USER_PASSWORD_HASH" "$KS_OUT"
-replace "__KS_USER_GECOS__" "$KS_USER_GECOS" "$KS_OUT"
-replace "__KS_NETWORK_LINE__" "$KS_NETWORK_LINE" "$KS_OUT"
-replace "__KS_STORAGE_BLOCK__" "$KS_STORAGE_BLOCK" "$KS_OUT"
-replace "__KS_BOOTLOADER_LINE__" "$KS_BOOTLOADER_LINE" "$KS_OUT"
-replace "__KS_INSTALL_SOURCE_BLOCK__" "$KS_INSTALL_SOURCE_BLOCK" "$KS_OUT"
-replace "__KS_PACKAGES_BLOCK__" "$KS_PACKAGES_BLOCK" "$KS_OUT"
-replace "__KS_ENABLE_FIPS__" "$KS_ENABLE_FIPS" "$KS_OUT"
-replace "__KS_WANT_GUI__" "$KS_WANT_GUI" "$KS_OUT"
-replace "__KS_GRUB_TIMEOUT__" "$KS_GRUB_TIMEOUT" "$KS_OUT"
-replace "__KS_POST_PACKAGE_LIST__" "$POST_PKG_LIST" "$KS_OUT"
-replace "__PACKAGE_PLACEHOLDER__" "$PKG_NL" "$KS_OUT"
-
-# Embed core helpers + root README into kickstart (available before USB mount)
-embed_or_stub() {
-  local placeholder="$1" path="$2" stub="$3"
-  if [[ -f "$path" ]]; then
-    replace "$placeholder" "$(cat "$path")" "$KS_OUT"
-  else
-    replace "$placeholder" "$stub" "$KS_OUT"
-  fi
-}
-embed_or_stub "__EMBED_AUTHORIZE_SCRIPT__" "$ROOT/scripts/authorize-offline-usb.sh" \
-  "#!/bin/bash
-echo 'authorize-offline-usb.sh missing at image build time' >&2"
-embed_or_stub "__EMBED_MOUNT_SCRIPT__" "$ROOT/scripts/mount-offline-usb.sh" \
-  "#!/bin/bash
-echo 'mount-offline-usb.sh missing at image build time' >&2"
-embed_or_stub "__EMBED_ENABLE_SCRIPT__" "$ROOT/scripts/enable-offline-repos.sh" \
-  "#!/bin/bash
-echo 'enable-offline-repos.sh missing at image build time' >&2"
-embed_or_stub "__EMBED_STATUS_SCRIPT__" "$ROOT/scripts/offline-repo-status.sh" \
-  "#!/bin/bash
-echo 'offline-repo-status.sh missing at image build time' >&2"
-embed_or_stub "__EMBED_GRUB_TIMEOUT_SCRIPT__" "$ROOT/scripts/configure-grub-timeout.sh" \
-  "#!/bin/bash
-echo 'configure-grub-timeout.sh missing at image build time' >&2"
-embed_or_stub "__EMBED_ROOT_README__" "$ROOT/docs/ROOT-HOME-README.md" \
-  "# See docs/OFFLINE-INSTALL.md on the USB media"
 
 # Stage ALL target-facing scripts + docs into offline-repo early (for USB + install)
 REPO_OUT="${REPO_DIR:-$ROOT/out/offline-repo}"
@@ -173,11 +189,11 @@ if [[ "$REPO_OUT" != /* ]]; then REPO_OUT="$ROOT/${REPO_OUT#./}"; fi
 mkdir -p "$REPO_OUT/ks" "$REPO_OUT/scripts" "$REPO_OUT/docs" "$REPO_OUT/packages"
 cp -a "$KS_OUT" "$REPO_OUT/ks/ks.cfg"
 
-# Target script list (single source of truth)
+# Target script list (single source of truth); prune stale scripts before copying
+rm -f "$REPO_OUT/scripts"/*.sh "$REPO_OUT/scripts/target-scripts.list"
 if [[ -f "$ROOT/scripts/target-scripts.list" ]]; then
   cp -a "$ROOT/scripts/target-scripts.list" "$REPO_OUT/scripts/"
-  mapfile -t TARGET_SCRIPTS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-    "$ROOT/scripts/target-scripts.list")
+  mapfile -t TARGET_SCRIPTS < <(read_pkg_list "$ROOT/scripts/target-scripts.list")
 else
   TARGET_SCRIPTS=(
     airgap-common.sh
@@ -199,8 +215,10 @@ done
 # Keep default-install manifest in sync with packages/*.txt
 bash "$ROOT/scripts/lib/generate-installed-manifest.sh" "$ROOT/docs/INSTALLED-SOFTWARE-MANIFEST.md" || true
 
+rm -f "$REPO_OUT/docs"/*.md
 cp -a "$ROOT/docs"/*.md "$REPO_OUT/docs/" 2>/dev/null || true
 cp -a "$ROOT/docs/OFFLINE-INSTALL.md" "$REPO_OUT/OFFLINE-INSTALL.md" 2>/dev/null || true
+rm -f "$REPO_OUT/packages"/*.txt
 cp -a "$ROOT/packages"/*.txt "$REPO_OUT/packages/" 2>/dev/null || true
 [[ -f "$ROOT/README.md" ]] && cp -a "$ROOT/README.md" "$REPO_OUT/docs/PROJECT-README.md"
 
