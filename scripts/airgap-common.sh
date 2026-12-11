@@ -307,6 +307,7 @@ airgap_read_target_scripts() {
       install-airgap-helpers.sh \
       airgap-setup-1-copy-mirror.sh \
       airgap-setup-2-install.sh \
+      install-binary-tools.sh \
       update-target-repo-from-usb.sh
   fi
 }
