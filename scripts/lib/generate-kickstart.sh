@@ -6,16 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-
-if [[ -f "$ROOT/config.env" ]]; then
-  # shellcheck disable=SC1091
-  set +u
-  source "$ROOT/config.env"
-  set -u
-else
-  echo "Missing config.env — copy config.env.example first." >&2
-  exit 1
-fi
+load_config_env "$ROOT" 1
 
 OUT_DIR="$ROOT/out"
 KS_OUT="$OUT_DIR/ks.cfg"
@@ -183,44 +174,13 @@ out_path = Path(os.environ["KS_OUT"])
 out_path.write_text(text, encoding="utf-8")
 PY
 
-# Stage ALL target-facing scripts + docs into offline-repo early (for USB + install)
-REPO_OUT="${REPO_DIR:-$ROOT/out/offline-repo}"
-if [[ "$REPO_OUT" != /* ]]; then REPO_OUT="$ROOT/${REPO_OUT#./}"; fi
-mkdir -p "$REPO_OUT/ks" "$REPO_OUT/scripts" "$REPO_OUT/docs" "$REPO_OUT/packages"
-cp -a "$KS_OUT" "$REPO_OUT/ks/ks.cfg"
-
-# Target script list (single source of truth); prune stale scripts before copying
-rm -f "$REPO_OUT/scripts"/*.sh "$REPO_OUT/scripts/target-scripts.list"
-if [[ -f "$ROOT/scripts/target-scripts.list" ]]; then
-  cp -a "$ROOT/scripts/target-scripts.list" "$REPO_OUT/scripts/"
-  mapfile -t TARGET_SCRIPTS < <(read_pkg_list "$ROOT/scripts/target-scripts.list")
-else
-  TARGET_SCRIPTS=(
-    airgap-common.sh
-    authorize-offline-usb.sh mount-offline-usb.sh enable-offline-repos.sh
-    offline-repo-status.sh configure-grub-timeout.sh install-airgap-helpers.sh
-    airgap-setup-1-copy-mirror.sh airgap-setup-2-install.sh
-    update-target-repo-from-usb.sh
-  )
-fi
-for s in "${TARGET_SCRIPTS[@]}"; do
-  if [[ -f "$ROOT/scripts/$s" ]]; then
-    cp -a "$ROOT/scripts/$s" "$REPO_OUT/scripts/"
-    chmod 755 "$REPO_OUT/scripts/$s"
-  else
-    echo "WARN: target script missing: $s" >&2
-  fi
-done
-
-# Keep default-install manifest in sync with packages/*.txt
+# Keep default-install manifest in sync with packages/*.txt before staging docs
 bash "$ROOT/scripts/lib/generate-installed-manifest.sh" "$ROOT/docs/INSTALLED-SOFTWARE-MANIFEST.md" || true
 
-rm -f "$REPO_OUT/docs"/*.md
-cp -a "$ROOT/docs"/*.md "$REPO_OUT/docs/" 2>/dev/null || true
-cp -a "$ROOT/docs/OFFLINE-INSTALL.md" "$REPO_OUT/OFFLINE-INSTALL.md" 2>/dev/null || true
-rm -f "$REPO_OUT/packages"/*.txt
-cp -a "$ROOT/packages"/*.txt "$REPO_OUT/packages/" 2>/dev/null || true
-[[ -f "$ROOT/README.md" ]] && cp -a "$ROOT/README.md" "$REPO_OUT/docs/PROJECT-README.md"
+# Stage ALL target-facing scripts + docs + packages into offline-repo (pruning stale files)
+REPO_OUT="$REPO_DIR"
+stage_operator_files "$ROOT" "$REPO_OUT"
+mapfile -t TARGET_SCRIPTS < <(read_target_scripts "$ROOT")
 
 # Sanity: no leftover embed placeholders
 if grep -q '__EMBED_' "$KS_OUT"; then

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Step 01: Fetch all offline content (connected build host).
 #
-#   1) ensure-container  — start/reuse Docker; ONE dnf install for tools+EPEL+Fusion releases
-#   2) RHEL reposync
-#   3) EPEL download
-#   4) RPM Fusion download
-#   5) RKE2 RPM mirror (rpm.rancher.io — backup offline install)
-#   6) Python wheels
-#   7) Offline dep check
+#   0) ensure-container  — start/reuse Docker; ONE dnf install for tools+EPEL+Fusion releases
+#   1) RHEL reposync
+#   2) EPEL download
+#   3) RPM Fusion download
+#   4) RKE2 RPM mirror (rpm.rancher.io — backup offline install)
+#   5) Python wheels
+#   6) Offline dep check
 # Then stop the container (keep it for the next run). Does not remove by default.
 #
 #   ./scripts/01-fetch-offline-content.sh
@@ -20,15 +20,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 LIB="$ROOT/scripts/lib"
+# shellcheck source=scripts/lib/common.sh
+source "$LIB/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 SKIP_REPOSYNC=0
 SKIP_EPEL=0
 SKIP_RPMFUSION=0
@@ -49,7 +44,7 @@ Usage: $0 [options]
   --skip-rke2         Skip Rancher RKE2 RPM mirror (rpm.rancher.io)
   --skip-wheels       Skip Python wheel fetch
   --skip-check        Skip offline dependency check
-  --keep-running      Leave container running (default: stop, keep state)
+  --keep-running      Leave container running (alias: --keep-container; default: stop, keep state)
   --remove-container  docker rm after stop (loses registration)
   --only-check        Start container if needed, run dep check, stop
   -h, --help

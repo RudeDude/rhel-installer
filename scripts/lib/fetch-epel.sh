@@ -8,17 +8,8 @@ cd "$ROOT"
 LIB="$ROOT/scripts/lib"
 # shellcheck source=scripts/lib/common.sh
 source "$LIB/common.sh"
+load_config_env "$ROOT"
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 PKG_FILE="${1:-$ROOT/packages/epel-extra.txt}"
 EPEL_DIR="$REPO_DIR/EPEL"
 

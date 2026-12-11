@@ -7,21 +7,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 LIB="$ROOT/scripts/lib"
+# shellcheck source=scripts/lib/common.sh
+source "$LIB/common.sh"
+load_config_env "$ROOT" 1
 
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-else
-  echo "Missing config.env" >&2
-  exit 1
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-[[ "$REPO_DIR" != /* ]] && REPO_DIR="$ROOT/${REPO_DIR#./}"
 SYNC_REPOS="${SYNC_REPOS:-rhel-8-for-x86_64-baseos-rpms rhel-8-for-x86_64-appstream-rpms codeready-builder-for-rhel-8-x86_64-rpms}"
-CONTAINER_NAME="${CONTAINER_NAME:-rhel8-reposync}"
 
 mkdir -p "$REPO_DIR"
 
@@ -72,11 +62,8 @@ for repoid in $SYNC_REPOS; do
   "
 done
 
-cat > "$REPO_DIR/README-ON-MEDIA.txt" <<EOF
-RHEL 8 offline repository tree
-Generated: $(date -Is)
-Repos: $SYNC_REPOS
-EOF
+write_readme_on_media "$REPO_DIR" "${USB_REPO_LABEL:-RHEL8OFFLINE}" \
+  "RHEL 8.10 offline repository tree (repos: $SYNC_REPOS)"
 
 echo "==> Repo sizes:"
 du -sh "$REPO_DIR"/* 2>/dev/null || du -sh "$REPO_DIR"

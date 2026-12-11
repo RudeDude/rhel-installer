@@ -9,13 +9,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-
-if [[ -f "$ROOT/config.env" ]]; then
-  # shellcheck disable=SC1091
-  set +u
-  source "$ROOT/config.env"
-  set -u
-fi
+# shellcheck source=scripts/lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+load_config_env "$ROOT"
 
 SOURCE_ISO="${SOURCE_ISO:-$ROOT/rhel-8.10-fips-stig.iso}"
 KS_IN="${KS_IN:-$ROOT/out/ks.cfg}"

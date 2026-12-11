@@ -23,16 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-
-if [[ -f "$ROOT/config.env" ]]; then
-  set +u
-  # shellcheck disable=SC1091
-  source "$ROOT/config.env"
-  set -u
-fi
-
-REPO_DIR="${REPO_DIR:-$ROOT/out/offline-repo}"
-if [[ "$REPO_DIR" != /* ]]; then REPO_DIR="$ROOT/${REPO_DIR#./}"; fi
+load_config_env "$ROOT"
 
 PKG_FILE="${1:-${PYTHON_EXTRA_FILE:-$ROOT/packages/python-extra.txt}}"
 if [[ "$PKG_FILE" != /* ]]; then PKG_FILE="$ROOT/${PKG_FILE#./}"; fi
