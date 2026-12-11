@@ -40,26 +40,17 @@ load_config_env() {
 }
 
 # read_target_scripts <root>
-#   Emit target script basenames from scripts/target-scripts.list (single source
-#   of truth, with built-in fallback if the list file is absent).
+#   Emit target script basenames from scripts/target-scripts.list, the single
+#   source of truth. It is tracked in git, so the build host has no fallback;
+#   the one fallback list (for old media) is airgap_read_target_scripts in
+#   scripts/airgap-common.sh on the target side. Returns 1 if the list is missing.
 read_target_scripts() {
-  local root="$1"
-  local list="$root/scripts/target-scripts.list"
-  if [[ -f "$list" ]]; then
-    read_pkg_list "$list"
-  else
-    printf '%s\n' \
-      airgap-common.sh \
-      authorize-offline-usb.sh \
-      mount-offline-usb.sh \
-      enable-offline-repos.sh \
-      offline-repo-status.sh \
-      configure-grub-timeout.sh \
-      install-airgap-helpers.sh \
-      airgap-setup-1-copy-mirror.sh \
-      airgap-setup-2-install.sh \
-      update-target-repo-from-usb.sh
+  local list="$1/scripts/target-scripts.list"
+  if [[ ! -f "$list" ]]; then
+    echo "ERROR: $list is missing (restore it from git)" >&2
+    return 1
   fi
+  read_pkg_list "$list"
 }
 
 # stage_operator_files <root> <dest>
@@ -75,10 +66,14 @@ stage_operator_files() {
     echo "WARN: out/ks.cfg missing — run ./scripts/02-build-kickstart-iso.sh" >&2
   fi
 
-  rm -f "$dest/scripts"/*.sh "$dest/scripts/target-scripts.list"
-  [[ -f "$root/scripts/target-scripts.list" ]] && cp -a "$root/scripts/target-scripts.list" "$dest/scripts/"
   local -a scripts=()
   mapfile -t scripts < <(read_target_scripts "$root")
+  if [[ ${#scripts[@]} -eq 0 ]]; then
+    echo "ERROR: no target scripts to stage (see scripts/target-scripts.list)" >&2
+    return 1
+  fi
+  rm -f "$dest/scripts"/*.sh "$dest/scripts/target-scripts.list"
+  cp -a "$root/scripts/target-scripts.list" "$dest/scripts/"
   local s
   for s in "${scripts[@]}"; do
     if [[ -f "$root/scripts/$s" ]]; then

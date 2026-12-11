@@ -4,6 +4,21 @@
 #   sudo offline-repo-status.sh
 set -euo pipefail
 
+# airgap-common.sh supplies the helper list. Without it, the rest of the
+# status still prints; only the helper section is skipped.
+AIRGAP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_HAVE_COMMON=1
+# shellcheck source=airgap-common.sh
+if [[ -f "${AIRGAP_SELF_DIR}/airgap-common.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "${AIRGAP_SELF_DIR}/airgap-common.sh"
+elif [[ -f /usr/local/share/airgap/scripts/airgap-common.sh ]]; then
+  # shellcheck disable=SC1091
+  source /usr/local/share/airgap/scripts/airgap-common.sh
+else
+  _HAVE_COMMON=0
+fi
+
 LOCAL="${LOCAL_REPO_ROOT:-/var/lib/offline-repos}"
 REPO_LOCAL=/etc/yum.repos.d/offline-local.repo
 REPO_USB=/etc/yum.repos.d/offline-usb.repo
@@ -35,28 +50,18 @@ done
 
 echo
 echo "Helpers on PATH (/usr/local/sbin):"
-_LIST=""
-for _cand in /usr/local/share/airgap/scripts/target-scripts.list "$LOCAL/scripts/target-scripts.list"; do
-  if [[ -f "$_cand" ]]; then
-    _LIST="$_cand"
-    break
-  fi
-done
-if [[ -n "$_LIST" ]]; then
-  mapfile -t _HELPERS < <(sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$_LIST")
+if [[ "$_HAVE_COMMON" -eq 1 ]]; then
+  mapfile -t _HELPERS < <(airgap_read_target_scripts)
+  for s in "${_HELPERS[@]}"; do
+    if [[ -e "/usr/local/sbin/$s" ]]; then
+      echo "  OK  $s"
+    else
+      echo "  --  $s"
+    fi
+  done
 else
-  _HELPERS=(airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh
-            enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh
-            install-airgap-helpers.sh airgap-setup-1-copy-mirror.sh
-            airgap-setup-2-install.sh update-target-repo-from-usb.sh)
+  echo "  (airgap-common.sh not found — cannot read the helper list)"
 fi
-for s in "${_HELPERS[@]}"; do
-  if [[ -e "/usr/local/sbin/$s" ]]; then
-    echo "  OK  $s"
-  else
-    echo "  --  $s"
-  fi
-done
 
 echo
 echo "Docs:"

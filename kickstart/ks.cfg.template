@@ -193,22 +193,12 @@ try_mount_offline() {
 
 try_mount_offline
 
-# Install ALL helpers/docs from media as soon as USB is visible (overrides embeds with media copies)
-if [ -x "$MNT/scripts/install-airgap-helpers.sh" ]; then
-  bash "$MNT/scripts/install-airgap-helpers.sh" "$MNT" || true
-elif [ -d "$MNT/scripts" ]; then
-  for s in airgap-common.sh authorize-offline-usb.sh mount-offline-usb.sh \
-           enable-offline-repos.sh offline-repo-status.sh configure-grub-timeout.sh \
-           airgap-setup-1-copy-mirror.sh airgap-setup-2-install.sh \
-           update-target-repo-from-usb.sh install-airgap-helpers.sh; do
-    if [ -f "$MNT/scripts/$s" ]; then
-      cp -a "$MNT/scripts/$s" /usr/local/sbin/
-      cp -a "$MNT/scripts/$s" /usr/local/share/airgap/scripts/
-      chmod 755 "/usr/local/sbin/$s" "/usr/local/share/airgap/scripts/$s"
-    fi
-  done
-  mkdir -p /root/airgap-docs
-  [ -d "$MNT/docs" ] && cp -a "$MNT/docs"/. /root/airgap-docs/
+# Install ALL helpers/docs from media as soon as USB is visible (overrides embeds with media copies).
+# airgap_install_helpers_from runs the media's install-airgap-helpers.sh, or else copies
+# the helpers named in target-scripts.list. Run it under bash: this %post is /bin/sh
+# (POSIX mode), which cannot parse airgap-common.sh.
+if [ -d "$MNT/scripts" ]; then
+  bash -c '. /usr/local/sbin/airgap-common.sh && airgap_install_helpers_from "$1"' _ "$MNT" || true
 fi
 
 # Always write comprehensive root README (embedded — works even if USB not mounted yet)
