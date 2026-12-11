@@ -38,40 +38,17 @@ if ! docker exec -u 0 "$CONTAINER_NAME" rpm -q epel-release >/dev/null 2>&1; the
 fi
 
 pkg_args="${PKGS[*]}"
-echo "==> dnf download --resolve --alldeps -> /repo/EPEL/Packages"
-docker exec -u 0 -e "PKG_ARGS=${pkg_args}" "$CONTAINER_NAME" bash -lc '
+echo "==> Resolve EPEL deps; download only what the offline trees lack -> /repo/EPEL/Packages"
+# stage_closure (lib/common.sh) runs inside the container.
+docker exec -u 0 -e "PKG_ARGS=${pkg_args}" "$CONTAINER_NAME" bash -lc "$(declare -f stage_closure)"'
   set -euo pipefail
-  stage="/repo/EPEL/Packages.staging"
-  cleanup() { rm -rf "$stage"; }
-  trap cleanup EXIT
-  rm -rf "$stage"
-  mkdir -p "$stage"
-  # Seed the stage with hardlinks to the current tree. dnf download skips RPMs
-  # already present, so re-runs only fetch what changed. Nothing is dropped
-  # either: fetch-rpmfusion.sh and fetch-rke2.sh delete their copy of any RPM
-  # already in EPEL, so pruning EPEL alone could strand their shared deps.
-  if [[ -d /repo/EPEL/Packages ]]; then
-    cp -al /repo/EPEL/Packages/. "$stage/"
-  fi
-  cd "$stage"
+  trap "rm -rf /repo/EPEL/Packages.staging" EXIT
+  # keep: the RPM Fusion and RKE2 stages skip RPMs that EPEL holds, so EPEL
+  # must not drop any (a dep they rely on would vanish from both trees).
   # shellcheck disable=SC2086
-  dnf -y download --resolve --alldeps \
-    --setopt=reposdir=/etc/yum.repos.d \
-    --enablerepo=epel \
-    ${PKG_ARGS}
-  find "$stage" -mindepth 2 -name "*.rpm" -type f \
-    -exec mv -n {} "$stage/" \; 2>/dev/null || true
-  pruned=0
-  for rpm in "$stage"/*.rpm; do
-    [[ -f "$rpm" ]] || continue
-    base=$(basename "$rpm")
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder -name "$base" 2>/dev/null | grep -q .; then
-      rm -f "$rpm"; pruned=$((pruned+1))
-    fi
-  done
-  echo "  pruned $pruned RHEL-duplicate RPMs"
-  rm -rf /repo/EPEL/Packages
-  mv "$stage" /repo/EPEL/Packages
+  stage_closure /repo/EPEL keep "/repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder" \
+    -- --setopt=reposdir=/etc/yum.repos.d --enablerepo=epel \
+    -- ${PKG_ARGS}
   createrepo_c /repo/EPEL
   echo "EPEL: $(du -sh /repo/EPEL | cut -f1)  rpms=$(find /repo/EPEL/Packages -name "*.rpm" | wc -l)"
 '

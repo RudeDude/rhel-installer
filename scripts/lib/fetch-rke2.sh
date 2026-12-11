@@ -80,12 +80,10 @@ docker exec -u 0 \
   -e "RKE2_MINOR=${RKE2_MINOR}" \
   -e "LINUX_MAJOR=${LINUX_MAJOR}" \
   -e "PKG_ARGS=${pkg_args}" \
-  -e "RKE2_RPM_VER=${RKE2_RPM_VER}" \
-  "$CONTAINER_NAME" bash -lc '
+  "$CONTAINER_NAME" bash -lc "$(declare -f stage_closure)"'
   set -euo pipefail
-  stage="/repo/RKE2/Packages.staging"
   repo_tmp="/etc/yum.repos.d/rancher-rke2-airgap-fetch.repo"
-  cleanup() { rm -f "$repo_tmp"; rm -rf "$stage"; }
+  cleanup() { rm -f "$repo_tmp"; rm -rf /repo/RKE2/Packages.staging; }
   trap cleanup EXIT
 
   # Temporary repo definition for download only (removed on exit)
@@ -105,55 +103,17 @@ gpgcheck=0
 repo_gpgcheck=0
 EOF
 
-  rm -rf "$stage"
-  mkdir -p "$stage"
-  # Seed with hardlinks to the current tree so dnf download skips RPMs already present.
-  if [[ -d /repo/RKE2/Packages ]]; then
-    cp -al /repo/RKE2/Packages/. "$stage/"
-  fi
-  cd "$stage"
-  # Resolve deps against RHEL offline-capable repos + Rancher (deps may come from BaseOS/AppStream)
+  # exact: nothing dedupes against RKE2, so only the resolved versions stay. With
+  # RKE2_VERSION pinned that is the pinned rke2-server/agent/common release, so
+  # `dnf install rke2-server` on the target cannot pick up another one.
+  # Deps may come from BaseOS/AppStream/EPEL; those already on the media are skipped.
   # shellcheck disable=SC2086
-  dnf -y download --resolve --alldeps \
-    --setopt=reposdir=/etc/yum.repos.d \
-    --enablerepo=rancher-rke2-common-latest \
-    --enablerepo=rancher-rke2-1-${RKE2_MINOR}-latest \
-    ${PKG_ARGS}
+  stage_closure /repo/RKE2 exact "/repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL" \
+    -- --setopt=reposdir=/etc/yum.repos.d \
+       --enablerepo=rancher-rke2-common-latest \
+       --enablerepo=rancher-rke2-1-${RKE2_MINOR}-latest \
+    -- ${PKG_ARGS}
 
-  find "$stage" -mindepth 2 -name "*.rpm" -type f \
-    -exec mv -n {} "$stage/" \; 2>/dev/null || true
-
-  # Pinned: drop rke2-server/agent/common RPMs of any other version (seeded from earlier
-  # runs), so `dnf install rke2-server` on the target can only resolve the pinned release.
-  # Prune the stage, not Packages: the stage replaces Packages below.
-  if [[ -n "${RKE2_RPM_VER}" ]]; then
-    for rpm in "$stage"/rke2-{server,agent,common}-*.rpm; do
-      [[ -f "$rpm" ]] || continue
-      case "$(basename "$rpm")" in
-        rke2-*-"${RKE2_RPM_VER}"-*) ;;
-        *) echo "  remove non-pinned $(basename "$rpm")"; rm -f "$rpm" ;;
-      esac
-    done
-  fi
-
-  # Keep RKE2-unique packages; drop pure RHEL duplicates already on media
-  pruned=0
-  for rpm in "$stage"/*.rpm; do
-    [[ -f "$rpm" ]] || continue
-    base=$(basename "$rpm")
-    case "$base" in
-      rke2-*) continue ;;
-    esac
-    if find /repo/BaseOS /repo/AppStream /repo/CodeReadyBuilder /repo/EPEL \
-         -name "$base" 2>/dev/null | grep -q .; then
-      rm -f "$rpm"
-      pruned=$((pruned+1))
-    fi
-  done
-  echo "  pruned $pruned non-rke2 RPMs already in RHEL/EPEL trees"
-
-  rm -rf /repo/RKE2/Packages
-  mv "$stage" /repo/RKE2/Packages
   createrepo_c /repo/RKE2
   echo "RKE2: $(du -sh /repo/RKE2 | cut -f1)  rpms=$(find /repo/RKE2/Packages -name "*.rpm" | wc -l)"
   for p in ${PKG_ARGS}; do

@@ -134,3 +134,101 @@ Day-to-day (no USB): see /root/README.md
   sudo dnf install <package>
 EOF
 }
+
+# stage_closure <tree> <exact|keep> "<dedupe dirs>" -- <dnf repo args...> -- <package specs...>
+#   Runs INSIDE the reposync container: callers ship it with
+#     docker exec ... bash -lc "$(declare -f stage_closure)"'...body...'
+#   so it must stay self-contained (no other helpers from this file).
+#
+#   Builds <tree>/Packages.staging from the dependency closure of the specs and
+#   swaps it in as <tree>/Packages, downloading as little as possible:
+#   - RPMs already in any dedupe dir (e.g. the RHEL trees) are skipped: they ship
+#     on the same media. dnf download --resolve --alldeps would fetch them on
+#     every run only for them to be deleted.
+#   - RPMs already in <tree>/Packages are hardlinked, not downloaded.
+#   - The rest are downloaded by exact name-version-release.arch.
+#   exact: the tree ends up holding exactly that closure; RPMs the list no
+#          longer needs (older versions) are dropped. Only for trees no other
+#          stage dedupes against.
+#   keep:  everything already in the tree stays as well (EPEL: the RPM Fusion and
+#          RKE2 stages skip RPMs that EPEL holds, so it must not drop any).
+#   The live tree is replaced only once every needed RPM is in the stage. The
+#   caller removes <tree>/Packages.staging on exit (trap), and runs createrepo_c.
+stage_closure() {
+  local tree="$1" mode="$2" dedupe="$3"
+  shift 3
+  if [[ "$mode" != exact && "$mode" != keep ]] || [[ "${1:-}" != "--" ]]; then
+    echo "usage: stage_closure <tree> <exact|keep> \"<dedupe dirs>\" -- <dnf args> -- <specs>" >&2
+    return 2
+  fi
+  shift
+  local -a repo_args=() specs=() need=() missing=()
+  while [[ $# -gt 0 && "$1" != "--" ]]; do repo_args+=("$1"); shift; done
+  [[ $# -gt 0 ]] && shift
+  specs=("$@")
+
+  local stage="$tree/Packages.staging" current="$tree/Packages"
+  local urls="$stage/.closure-urls" names="" d f url base n_media=0 n_reused=0 n_dropped=0
+  local -A in_media=() seen=()
+  rm -rf "$stage"
+  mkdir -p "$stage" "$current"
+  if [[ "$mode" == keep ]]; then
+    cp -al "$current/." "$stage/"
+  fi
+
+  # 1) Resolve the full closure. --url prints locations and downloads nothing.
+  dnf -q download --url --resolve --alldeps "${repo_args[@]}" "${specs[@]}" > "$urls"
+
+  # 2) Index every RPM in the dedupe trees (one find, not one per RPM).
+  for d in $dedupe; do
+    [[ -d "$d" ]] || continue
+    names+="${names:+/}${d##*/}"
+    while IFS= read -r f; do in_media[${f##*/}]=1; done < <(find "$d" -name "*.rpm")
+  done
+
+  # 3) Sort the closure. The same build can be listed once per repo carrying it.
+  while IFS= read -r url; do
+    base="${url##*/}"
+    [[ "$base" == *.rpm && -z "${seen[$base]:-}" ]] || continue
+    seen[$base]=1
+    if [[ -n "${in_media[$base]:-}" ]]; then
+      n_media=$((n_media + 1))
+      continue
+    fi
+    need+=("$base")
+    if [[ -f "$stage/$base" ]]; then
+      n_reused=$((n_reused + 1))
+    elif [[ -f "$current/$base" ]]; then
+      ln "$current/$base" "$stage/$base"
+      n_reused=$((n_reused + 1))
+    else
+      missing+=("${base%.rpm}")
+    fi
+  done < "$urls"
+  rm -f "$urls"
+  echo "  ${#seen[@]} RPMs in the closure: $n_media already in ${names:-other trees}," \
+       "$n_reused already here, ${#missing[@]} to download"
+
+  # 4) Download only the missing ones, then check nothing needed is absent.
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    (cd "$stage" && dnf -y download "${repo_args[@]}" "${missing[@]}")
+    find "$stage" -mindepth 2 -name "*.rpm" -type f -exec mv -n {} "$stage/" \; 2>/dev/null || true
+  fi
+  for base in "${need[@]}"; do
+    if [[ ! -f "$stage/$base" ]]; then
+      echo "ERROR: $base missing after download" >&2
+      return 1
+    fi
+  done
+
+  # keep mode: drop kept RPMs that have since landed in a dedupe tree.
+  for f in "$stage"/*.rpm; do
+    [[ -f "$f" && -n "${in_media[${f##*/}]:-}" ]] || continue
+    rm -f "$f"
+    n_dropped=$((n_dropped + 1))
+  done
+  [[ "$n_dropped" -eq 0 ]] || echo "  dropped $n_dropped RPMs that now ship in ${names}"
+
+  rm -rf "$current"
+  mv "$stage" "$current"
+}

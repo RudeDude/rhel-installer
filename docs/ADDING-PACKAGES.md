@@ -252,9 +252,9 @@ You do **not** need to change package lists just to pick up newer NEVRAs of pack
 | Source | How deps are covered |
 |--------|----------------------|
 | BaseOS / AppStream / CRB | Full newest-only `reposync` mirrors the whole repo, so normal RPM dependencies for packages in those repos should resolve from the same media. |
-| EPEL (targeted) | `./scripts/01-fetch-offline-content.sh` runs `dnf download --resolve --alldeps`, so listed EPEL packages **and** their dependencies are pulled into `out/offline-repo/EPEL/`. On the target, enable all offline repos together so dnf can take a dep from any of them. |
-| RPM Fusion (targeted) | `lib/fetch-rpmfusion.sh` runs `dnf download --resolve --alldeps` with EPEL + CRB enabled and stores non-duplicate RPMs under `out/offline-repo/RPMFusion/`. |
-| RKE2 (targeted) | `lib/fetch-rke2.sh` resolves from `rpm.rancher.io` + RHEL repos and stores RKE2 RPMs under `out/offline-repo/RKE2/` (manual `dnf install rke2-server` / `rke2-agent`). |
+| EPEL (targeted) | `lib/fetch-epel.sh` resolves the full dependency closure of the listed EPEL packages and stores the RPMs not already in BaseOS/AppStream/CRB under `out/offline-repo/EPEL/`. Only RPMs missing from those trees are downloaded. Older RPMs stay, because the RPM Fusion and RKE2 stages count on what EPEL already holds. On the target, enable all offline repos together so dnf can take a dep from any of them. |
+| RPM Fusion (targeted) | `lib/fetch-rpmfusion.sh` resolves the closure with EPEL + CRB enabled and stores the RPMs not already in the RHEL/EPEL trees under `out/offline-repo/RPMFusion/`, downloading only the missing ones. |
+| RKE2 (targeted) | `lib/fetch-rke2.sh` resolves from `rpm.rancher.io` + RHEL repos and stores the RPMs not already in the RHEL/EPEL trees under `out/offline-repo/RKE2/`, downloading only the missing ones (manual `dnf install rke2-server` / `rke2-agent`). |
 
 Caveats:
 
