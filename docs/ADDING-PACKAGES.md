@@ -112,6 +112,8 @@ dnf info rsync openssh-server
    (or re-run `airgap-setup-2-install.sh` which installs `rpmfusion-extra.txt`)
 
 Optional: `RPMFUSION_SKIP_NONFREE=1` for free-only. Default enables free + nonfree release repos.
+Turning it on later removes the nonfree release from the container, and the next fetch
+rebuilds `RPMFusion/Packages` from scratch so earlier nonfree RPMs do not carry over.
 
 ## C. Add a Python package with no RPM (pipx, …) — pre-staged wheels
 

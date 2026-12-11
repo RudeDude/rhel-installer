@@ -46,18 +46,26 @@ docker exec -u 0 \
   "$CONTAINER_NAME" bash -lc '
   set -euo pipefail
   stage="/repo/RPMFusion/Packages.staging"
+  free_only="/repo/RPMFusion/.free-only"
+  skip_nonfree="${RPMFUSION_SKIP_NONFREE:-0}"
   cleanup() { rm -rf "$stage"; }
   trap cleanup EXIT
   rm -rf "$stage"
   mkdir -p "$stage"
-  # Seed with hardlinks to the current tree so dnf download skips RPMs already present.
-  if [[ -d /repo/RPMFusion/Packages ]]; then
+  # Seed with hardlinks to the current tree so dnf download skips RPMs already
+  # present. With nonfree excluded, seed only from a tree that was itself
+  # fetched free-only (marked by .free-only): an older tree may hold nonfree
+  # RPMs, and there is no reliable way to tell them apart by filename.
+  if [[ -d /repo/RPMFusion/Packages ]] && [[ "$skip_nonfree" != "1" || -e "$free_only" ]]; then
     cp -al /repo/RPMFusion/Packages/. "$stage/"
   fi
   cd "$stage"
   repo_args=(--enablerepo=epel --enablerepo=rpmfusion-free*)
-  if [[ "${RPMFUSION_SKIP_NONFREE:-0}" != "1" ]]; then
+  if [[ "$skip_nonfree" != "1" ]]; then
     repo_args+=(--enablerepo=rpmfusion-nonfree*)
+  else
+    # Not enabling is not enough: an installed nonfree release enables its repos.
+    repo_args+=("--disablerepo=rpmfusion-nonfree*")
   fi
   # shellcheck disable=SC2086
   dnf -y download --resolve --alldeps \
@@ -76,8 +84,12 @@ docker exec -u 0 \
     fi
   done
   echo "  pruned $pruned duplicate RPMs"
+  rm -f "$free_only"
   rm -rf /repo/RPMFusion/Packages
   mv "$stage" /repo/RPMFusion/Packages
+  if [[ "$skip_nonfree" == "1" ]]; then
+    touch "$free_only"
+  fi
   createrepo_c /repo/RPMFusion
   echo "RPMFusion: $(du -sh /repo/RPMFusion | cut -f1)  rpms=$(find /repo/RPMFusion/Packages -name "*.rpm" | wc -l)"
   for p in ${PKG_ARGS}; do

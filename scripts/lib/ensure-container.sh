@@ -5,7 +5,8 @@
 # When anything is missing, ONE dnf install installs:
 #   tools: dnf-plugins-core yum-utils createrepo_c rsync findutils
 #   + epel-release (unless SKIP_EPEL=1)
-#   + rpmfusion free/nonfree releases (unless SKIP_RPMFUSION=1)
+#   + rpmfusion free/nonfree releases (unless SKIP_RPMFUSION=1; nonfree also
+#     unless RPMFUSION_SKIP_NONFREE=1, which removes an installed one)
 #
 # Env: CONTAINER_NAME, REPO_DIR, REPOSYNC_IMAGE, SYNC_REPOS, RH_*,
 #      FORCE_CONTAINER_SETUP, RECREATE_CONTAINER, SKIP_EPEL, SKIP_RPMFUSION,
@@ -203,6 +204,14 @@ docker exec -u 0 \
     if [[ "${RPMFUSION_SKIP_NONFREE}" != "1" ]] && ! rpm -q rpmfusion-nonfree-release >/dev/null 2>&1; then
       to_install+=("${RPMFUSION_NONFREE_URL}")
     fi
+  fi
+
+  # A container set up before RPMFUSION_SKIP_NONFREE=1 still has the nonfree
+  # release, whose repos are enabled by default: every dnf download here
+  # (EPEL, RPM Fusion, RKE2) would keep resolving from them. Remove it.
+  if [[ "${RPMFUSION_SKIP_NONFREE}" == "1" ]] && rpm -q rpmfusion-nonfree-release >/dev/null 2>&1; then
+    echo "    RPMFUSION_SKIP_NONFREE=1 — removing rpmfusion-nonfree-release"
+    rpm -e rpmfusion-nonfree-release
   fi
 
   if [[ ${#to_install[@]} -eq 0 ]]; then
