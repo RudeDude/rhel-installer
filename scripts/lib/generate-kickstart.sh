@@ -30,6 +30,8 @@ if [[ "${KS_WANT_GUI,,}" == "yes" || "$KS_WANT_GUI" == "1" ]]; then
 else
   : "${KS_ENV_GROUP:=server-product-environment}"
 fi
+# Accept "@^name" as well as "name"; %packages adds the @^ itself.
+KS_ENV_GROUP="${KS_ENV_GROUP#@^}"
 # STIG images often use GRUB_TIMEOUT=-1 (wait forever); default to 5s auto-boot
 : "${KS_GRUB_TIMEOUT:=5}"
 
@@ -86,8 +88,20 @@ repo --name=\"AppStream\" --baseurl=file:///run/install/repo/AppStream
   if [[ -f "$ROOT/packages/groups.txt" ]]; then
     while IFS= read -r grp; do
       [[ -n "$grp" ]] || continue
-      # Environment group is already emitted via @^${KS_ENV_GROUP}
-      [[ "$grp" == "$KS_ENV_GROUP" || "$grp" == "@^$KS_ENV_GROUP" ]] && continue
+      # The one environment comes from KS_ENV_GROUP (@^...). Any environment id
+      # here would be emitted as a plain group, which anaconda rejects as
+      # missing (and could pull in a GUI the operator turned off). RHEL comps
+      # environment ids all end in -environment.
+      case "$grp" in
+        @^*|*-environment)
+          env_id="${grp#@^}"
+          env_id="${env_id#@}"
+          if [[ "$env_id" != "$KS_ENV_GROUP" ]]; then
+            echo "NOTE: groups.txt: skipping environment '$env_id' (environment is KS_ENV_GROUP=$KS_ENV_GROUP)" >&2
+          fi
+          continue
+          ;;
+      esac
       if [[ "$grp" != @* ]]; then
         grp="@${grp}"
       fi
